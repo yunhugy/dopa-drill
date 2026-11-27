@@ -139,6 +139,15 @@ export class FX {
   }
 
   draw() {
+    if (!this.parts.length) {
+      if (this._dirty) {
+        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this._dirty = false;
+      }
+      return;
+    }
+    this._dirty = true;
     this.resize();
     const c = this.ctx; const dpr = this.dpr;
     c.setTransform(1, 0, 0, 1, 0, 0);

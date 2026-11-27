@@ -251,6 +251,23 @@ export class Backdrop {
   }
   render(t) {
     const s = this.state;
+    // Match the shader's exact zero-alpha boundary (fallback starts at .12).
+    // Clear the last visible frame once, then leave the transparent layer idle.
+    const visible = this.gl ? (s.E > 0.1 || s.reach > 0 || s.flash > 0) : (s.E > 0.12 || s.reach > 0);
+    if (!visible) {
+      if (this._shown !== false) {
+        if (this.gl) {
+          this.gl.clearColor(0, 0, 0, 0);
+          this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+        } else {
+          this.fallback.style.opacity = '0';
+          this.fallback.style.filter = 'none';
+        }
+        this._shown = false;
+      }
+      return;
+    }
+    this._shown = true;
     if (!this.gl) {
       const f = this.fallback;
       f.style.opacity = String(Math.min(1, Math.max(s.reach * 0.8, (s.E - 0.12) * 2)));

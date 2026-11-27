@@ -1,9 +1,12 @@
 // Dopakichi, redrawn as Pingping （苹苹） -- an original apple mascot.
 // The rig is unchanged (springs, actions, faces, costumes, palettes), so the
-// game code is untouched; only the artwork changed. One-piece apple body: the
-// cream face panel, the sprout (stem+leaf) and the features ride in the head
-// group so the head-tilt spring still reads. Palette anatomy: body -> apple
-// flesh, leg -> stubby legs, cheek -> cheeks; leaf/stem keep fixed colours.
+// game code is untouched; only the artwork changed. One-piece apple body: a
+// two-lobed fruit (top dip for the stem, soft dimple at the base) with the face
+// drawn straight on the skin -- no cream face panel, so the head reads as an
+// apple and not as a person in a hood. The sprout (short stem + leaf), the
+// features and the headwear ride in the head group so the head-tilt spring
+// still reads. Palette anatomy: body -> apple skin, leg -> shoes, cheek ->
+// blush; leaf/stem keep fixed colours.
 import { Spring, tween, wait, lerp, clamp, rand, pick, quadPoint, easeOutQuad, easeInQuad, easeOutBack, easeInOutCubic, easeOutCubic, onFrame } from './core.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -25,18 +28,18 @@ export const PALETTES = {
   rainbow: { body: 'url(#dk-rainbow)', inner: '#fff4f9', leg: '#2f79f7', cheek: '#ffe6f0', flat: '#ff97bf' },
 };
 
-// Costumes drawn over the apple. Head costumes were authored for the old
-// monkey head; the headWear group carries a small downward shift so caps and
-// crowns sit on the apple dome. Face/back costumes need no shift.
+// Costumes drawn over the apple. Each head costume carries its own `dy` so it
+// seats on the new apple dome instead of floating above the top dip; face and
+// back costumes sit at y=0. Glasses are re-centred on the new ink eyes.
 export const COSTUMES = {
-  cap: { head: `<path class="dk-l" d="M-44 -133 C-44 -166 44 -166 44 -133 Z" fill="#3b6bff"/><path class="dk-l" d="M-6 -133 C10 -140 52 -142 60 -132 C52 -126 20 -126 -6 -133Z" fill="#2a4fd6"/><circle class="dk-l" cx="0" cy="-160" r="5" fill="#ffd23f"/><path d="M-30 -147 Q0 -158 30 -147" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".8"/>` },
-  hachimaki: { head: `<path class="dk-l" d="M-55 -128 Q0 -142 55 -128 L55 -116 Q0 -130 -55 -116Z" fill="#fff"/><circle cx="0" cy="-129" r="6" fill="#ff4f6d"/><path class="dk-l" d="M50 -124 Q70 -132 82 -122 Q70 -118 56 -120Z M52 -120 Q66 -110 74 -98 Q62 -104 52 -114Z" fill="#fff"/>` },
-  cape: { back: `<path class="dk-l" d="M-30 -58 C-60 -30 -64 -10 -58 4 L58 4 C64 -10 60 -30 30 -58 Z" fill="#ff4f6d"/><path d="M-50 -2 L50 -2" stroke="#ffd23f" stroke-width="5"/>`, head: `<path class="dk-l" d="M-24 -66 Q0 -58 24 -66 L20 -58 Q0 -52 -20 -58Z" fill="#ff4f6d"/><circle class="dk-l" cx="0" cy="-59" r="4.5" fill="#ffd23f"/>` },
-  crown: { head: `<path class="dk-l" d="M-32 -140 L-36 -176 L-18 -156 L0 -184 L18 -156 L36 -176 L32 -140 Z" fill="#ffd23f"/><circle class="dk-l" cx="0" cy="-160" r="5" fill="#ff4f6d"/><circle class="dk-l" cx="-22" cy="-150" r="3.5" fill="#3b6bff"/><circle class="dk-l" cx="22" cy="-150" r="3.5" fill="#3fdcb0"/>` },
-  glasses: { face: `<g class="dk-l" fill="rgba(255,255,255,.25)"><circle cx="-23.4" cy="-93.8" r="15"/><circle cx="23.4" cy="-93.8" r="15"/></g><path class="dk-l" d="M-8.4 -95 Q0 -100 8.4 -95 M-38 -97 L-48 -101 M38 -97 L48 -101" fill="none"/>` },
-  ribbon: { head: `<path class="dk-l" d="M0 -150 C-14 -176 -46 -170 -36 -150 C-30 -140 -12 -142 0 -150Z M0 -150 C14 -176 46 -170 36 -150 C30 -140 12 -142 0 -150Z" fill="#ff5a9c"/><circle class="dk-l" cx="0" cy="-151" r="7" fill="#ff7ab6"/><path d="M-28 -160 Q-20 -156 -14 -152 M28 -160 Q20 -156 14 -152" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".8"/>` },
-  headphones: { head: `<path class="dk-l" d="M-60 -110 C-60 -178 60 -178 60 -110" fill="none" stroke-width="7" stroke="#1b1d4d"/><path d="M-60 -110 C-60 -178 60 -178 60 -110" fill="none" stroke="#a77bff" stroke-width="5"/><rect class="dk-l" x="-68" y="-122" width="16" height="30" rx="7" fill="#a77bff"/><rect class="dk-l" x="52" y="-122" width="16" height="30" rx="7" fill="#a77bff"/>` },
-  wizard: { head: `<path class="dk-l" d="M-52 -138 Q0 -152 52 -138 Q0 -128 -52 -138Z" fill="#5b3fd6"/><path class="dk-l" d="M-34 -141 C-20 -170 -4 -208 22 -222 C14 -200 26 -170 34 -141 Z" fill="#6f52ff"/><path class="dk-l" d="M-4 -182 L-1 -175 L6 -175 L0 -170 L3 -163 L-4 -167 L-10 -163 L-8 -170 L-14 -175 L-6 -175Z" fill="#ffd23f"/><circle class="dk-l" cx="22" cy="-222" r="5" fill="#ffd23f"/>` },
+  cap: { dy: 7, head: `<path class="dk-l" d="M-44 -133 C-44 -166 44 -166 44 -133 Z" fill="#3b6bff"/><path class="dk-l" d="M-6 -133 C10 -140 52 -142 60 -132 C52 -126 20 -126 -6 -133Z" fill="#2a4fd6"/><circle class="dk-l" cx="0" cy="-160" r="5" fill="#ffd23f"/><path d="M-30 -147 Q0 -158 30 -147" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".8"/>` },
+  hachimaki: { dy: 5, head: `<path class="dk-l" d="M-55 -128 Q0 -142 55 -128 L55 -116 Q0 -130 -55 -116Z" fill="#fff"/><circle cx="0" cy="-129" r="6" fill="#ff4f6d"/><path class="dk-l" d="M50 -124 Q70 -132 82 -122 Q70 -118 56 -120Z M52 -120 Q66 -110 74 -98 Q62 -104 52 -114Z" fill="#fff"/>` },
+  cape: { dy: 8, back: `<path class="dk-l" d="M-30 -58 C-60 -30 -64 -10 -58 4 L58 4 C64 -10 60 -30 30 -58 Z" fill="#ff4f6d"/><path d="M-50 -2 L50 -2" stroke="#ffd23f" stroke-width="5"/>`, head: `<path class="dk-l" d="M-24 -66 Q0 -58 24 -66 L20 -58 Q0 -52 -20 -58Z" fill="#ff4f6d"/><circle class="dk-l" cx="0" cy="-59" r="4.5" fill="#ffd23f"/>` },
+  crown: { dy: 9, head: `<path class="dk-l" d="M-32 -140 L-36 -176 L-18 -156 L0 -184 L18 -156 L36 -176 L32 -140 Z" fill="#ffd23f"/><circle class="dk-l" cx="0" cy="-160" r="5" fill="#ff4f6d"/><circle class="dk-l" cx="-22" cy="-150" r="3.5" fill="#3b6bff"/><circle class="dk-l" cx="22" cy="-150" r="3.5" fill="#3fdcb0"/>` },
+  glasses: { dy: 0, face: `<g class="dk-l" fill="rgba(255,255,255,.22)"><circle cx="-16.5" cy="-92" r="12.4"/><circle cx="16.5" cy="-92" r="12.4"/></g><path class="dk-l" d="M-4.1 -92 Q0 -96.4 4.1 -92 M-28.6 -94 L-38 -98 M28.6 -94 L38 -98" fill="none"/>` },
+  ribbon: { dy: 12, head: `<path class="dk-l" d="M0 -150 C-14 -176 -46 -170 -36 -150 C-30 -140 -12 -142 0 -150Z M0 -150 C14 -176 46 -170 36 -150 C30 -140 12 -142 0 -150Z" fill="#ff5a9c"/><circle class="dk-l" cx="0" cy="-151" r="7" fill="#ff7ab6"/><path d="M-28 -160 Q-20 -156 -14 -152 M28 -160 Q20 -156 14 -152" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".8"/>` },
+  headphones: { dy: 8, head: `<path class="dk-l" d="M-60 -110 C-60 -178 60 -178 60 -110" fill="none" stroke-width="7" stroke="#1b1d4d"/><path d="M-60 -110 C-60 -178 60 -178 60 -110" fill="none" stroke="#a77bff" stroke-width="5"/><rect class="dk-l" x="-68" y="-122" width="16" height="30" rx="7" fill="#a77bff"/><rect class="dk-l" x="52" y="-122" width="16" height="30" rx="7" fill="#a77bff"/>` },
+  wizard: { dy: 10, head: `<path class="dk-l" d="M-52 -138 Q0 -152 52 -138 Q0 -128 -52 -138Z" fill="#5b3fd6"/><path class="dk-l" d="M-34 -141 C-20 -170 -4 -208 22 -222 C14 -200 26 -170 34 -141 Z" fill="#6f52ff"/><path class="dk-l" d="M-4 -182 L-1 -175 L6 -175 L0 -170 L3 -163 L-4 -167 L-10 -163 L-8 -170 L-14 -175 L-6 -175Z" fill="#ffd23f"/><circle class="dk-l" cx="22" cy="-222" r="5" fill="#ffd23f"/>` },
 };
 
 const el = (name, attrs = {}, parent) => {
@@ -52,58 +55,70 @@ const L = 'class="dk-l"';
 const F = 'class="dk-f"';
 // Eye rings use a thinner line so the white ring stays visible, as in the drawing.
 const T = 'class="dk-t"';
+// Eye expressions are painted straight on the apple skin: ink-black eyes with a
+// small white glint -- no cream eye-white disc, no body-coloured pupil. The
+// `.dk-iris` circle is that glint and is still nudged toward the look target by
+// update(), so the open/wide eyes keep tracking.
 const EYE = {
-  open: (p) => `<circle r="11.2" fill="#fff" ${T}/><circle class="dk-t dk-iris" r="8.6" fill="${p.body}"/>`,
-  wide: (p) => `<circle r="12.4" fill="#fff" ${T}/><circle class="dk-t dk-iris" r="5" fill="${p.body}"/>`,
-  happy: () => `<path d="M-9 3 Q0 -10 9 3" fill="none" ${F}/>`,
-  closed: () => `<path d="M-9 -1 Q0 7 9 -1" fill="none" ${F}/>`,
-  x: () => `<path d="M-7 -7 L7 7 M7 -7 L-7 7" fill="none" ${F}/>`,
-  swirl: () => `<path d="M0 0 m0 -1.3 a1.3 1.3 0 1 1 -1.3 1.3 a3.4 3.4 0 1 1 3.4 3.4 a5.7 5.7 0 1 1 -5.7 -5.7 a8.3 8.3 0 1 1 8.3 8.3" fill="none" ${L}/>`,
-  star: () => `<path d="M0 -12 L3.5 -3.8 L12 -3.6 L5.3 1.9 L7.6 10.3 L0 5.5 L-7.6 10.3 L-5.3 1.9 L-12 -3.6 L-3.5 -3.8Z" fill="#ffd23f" ${L}/>`,
-  heart: () => `<path d="M0 9.6 C-14.4 -1.2 -10.8 -13.2 -4.3 -11.4 C-1.9 -10.8 0 -8.4 0 -6.5 C0 -8.4 1.9 -10.8 4.3 -11.4 C10.8 -13.2 14.4 -1.2 0 9.6Z" fill="#ff2d7a" ${L}/>`,
-  tight: () => `<path d="M-8 -5 L6 0 L-8 5" fill="none" ${F}/>`,
+  open: () => `<ellipse rx="5.5" ry="6.5" fill="${INK}"/><circle class="dk-iris" cx="-1.9" cy="-2.2" r="2.1" fill="#fff"/>`,
+  wide: () => `<ellipse rx="6.7" ry="7.7" fill="${INK}"/><circle class="dk-iris" cx="-2.3" cy="-2.7" r="2.5" fill="#fff"/>`,
+  happy: () => `<path d="M-6 2.4 Q0 -6 6 2.4" fill="none" ${F}/>`,
+  closed: () => `<path d="M-6 0 Q0 5.8 6 0" fill="none" ${F}/>`,
+  x: () => `<path d="M-5 -5 L5 5 M5 -5 L-5 5" fill="none" ${F}/>`,
+  swirl: () => `<path d="M0 0 m0 -1.1 a1.1 1.1 0 1 1 -1.1 1.1 a2.8 2.8 0 1 1 2.8 2.8 a4.7 4.7 0 1 1 -4.7 -4.7 a6.9 6.9 0 1 1 6.9 6.9" fill="none" ${L}/>`,
+  star: () => `<path d="M0 -10 L2.9 -3.2 L10 -3 L4.4 1.6 L6.4 8.6 L0 4.6 L-6.4 8.6 L-4.4 1.6 L-10 -3 L-2.9 -3.2Z" fill="#ffd23f" ${L}/>`,
+  heart: () => `<path d="M0 8 C-12 -1 -9 -11 -3.6 -9.5 C-1.6 -9 0 -7 0 -5.4 C0 -7 1.6 -9 3.6 -9.5 C9 -11 12 -1 0 8Z" fill="#ff2d7a" ${L}/>`,
+  tight: () => `<path d="M-4.6 -4 L3.8 0 L-4.6 4" fill="none" ${F}/>`,
 };
 // Brow pose per eye expression (kept for API compatibility; the apple draws no brows).
 const BROW = { happy: [1, 0], star: [1.2, 0], heart: [1, 0], wide: [1.6, 0], x: [0.4, 18], swirl: [0.2, 14], tight: [0, -16], closed: [0, 8] };
+// Small sticker mouth: a short curve at rest, one open shape for delight.
 const MOUTH = {
-  smile: `<path d="M-8.1 -1.3 C-4.9 3 4.9 3 8.1 -1.3" fill="none" ${L}/>`,
-  cat: `<path d="M-9 -1 Q-4.5 5 0 0 Q4.5 5 9 -1" fill="none" ${L}/>`,
-  grin: `<path d="M-10 -3 Q0 -1 10 -3 Q9 12 0 12 Q-9 12 -10 -3Z" fill="#7a1840" ${L}/><path d="M-5 8 Q0 4 5 8 Q3 11.5 0 11.6 Q-3 11.5 -5 8Z" fill="#ff7aa8"/>`,
-  o: `<ellipse rx="4.6" ry="5.8" fill="#7a1840" ${L}/>`,
-  big: `<ellipse rx="9" ry="11" fill="#7a1840" ${L}/><ellipse cy="5" rx="5.5" ry="4" fill="#ff7aa8"/>`,
-  wobble: `<path d="M-10 1 L-6 -3 L-2 2 L2 -3 L6 2 L10 -2" fill="none" ${L}/>`,
-  flat: `<path d="M-6 0 L6 0" fill="none" ${L}/>`,
-  puff: `<path d="M-3 0 L3 0" fill="none" ${L}/>`,
+  smile: `<path d="M-6.2 -1 C-3.7 2.4 3.7 2.4 6.2 -1" fill="none" ${L}/>`,
+  cat: `<path d="M-6.8 -1 Q-3.4 3.9 0 0.3 Q3.4 3.9 6.8 -1" fill="none" ${L}/>`,
+  grin: `<path d="M-7.4 -2.2 Q0 -0.6 7.4 -2.2 Q6.5 8.4 0 8.4 Q-6.5 8.4 -7.4 -2.2Z" fill="#5e1520" ${L}/><path d="M-3.7 5.4 Q0 2.5 3.7 5.4 Q2.2 8 0 8.1 Q-2.2 8 -3.7 5.4Z" fill="#ff7aa8"/>`,
+  o: `<ellipse rx="3.3" ry="4.3" fill="#5e1520" ${L}/>`,
+  big: `<ellipse rx="6.4" ry="8" fill="#5e1520" ${L}/><ellipse cy="3.5" rx="3.9" ry="2.8" fill="#ff7aa8"/>`,
+  wobble: `<path d="M-7.2 1 L-4.3 -2.3 L-1.4 1.5 L1.4 -2.3 L4.3 1.5 L7.2 -1.5" fill="none" ${L}/>`,
+  flat: `<path d="M-4.2 0 L4.2 0" fill="none" ${L}/>`,
+  puff: `<path d="M-2.1 0 L2.1 0" fill="none" ${L}/>`,
 };
 
-// Shape constants (unit space, feet at y=0). One-piece apple: the body is the
-// whole fruit, the cream face panel rides on the front, the sprout (stem+leaf)
-// sits in the top dip.
+// Shape constants (unit space, feet at y=0). One-piece apple: a wide two-lobed
+// fruit (dip at the top for the stem, soft dimple at the base) that keeps the
+// old rig's height (about y -133..-6), with the face painted on the skin and
+// the sprout sitting in the top dip.
 export const G = {
-  bodyFill: 'M0 -6 C-32 -6 -54 -28 -54 -64 C-54 -98 -42 -122 -22 -132 C-12 -137 -4 -136 0 -131 C4 -136 12 -137 22 -132 C42 -122 54 -98 54 -64 C54 -28 32 -6 0 -6 Z',
-  face: { cy: -88, rx: 34, ry: 38 },
-  head: { cy: -95, r: 50 },
+  bodyFill: 'M0 -120 C-6 -129 -15 -133 -25 -133 C-44 -133 -60 -120 -64 -99 C-67 -80 -66 -58 -58 -38 C-50 -20 -30 -8 -19 -7.5 C-10 -7 -4 -12 0 -14 C4 -12 10 -7 19 -7.5 C30 -8 50 -20 58 -38 C66 -58 67 -80 64 -99 C60 -120 44 -133 25 -133 C15 -133 6 -129 0 -120 Z',
+  gloss: 'M-42 -101 C-40 -117 -26 -127 -8 -128 C-22 -121 -32 -111 -36 -95 Z',
+  face: { cy: -76, rx: 30, ry: 26 },
+  head: { cy: -96, r: 58 },
   neckY: -100,
-  sproutY: -131,
-  eye: { x: 15, y: -94 },
-  mouthY: -76,
-  cheek: { x: 26, y: -78, rx: 4, ry: 2.6 },
-  shoulder: { x: 38, y: -58 },
-  rest: { x: 50, y: -36 },
-  arm: 4.6,
-  hand: 9.7,
-  footPivot: { x: 16, y: -7 },
+  sproutY: -124,
+  eye: { x: 16.5, y: -92 },
+  mouthY: -72,
+  cheek: { x: 30, y: -78, rx: 4.6, ry: 3 },
+  shoulder: { x: 44, y: -54 },
+  rest: { x: 60, y: -30 },
+  arm: 4.8,
+  hand: 9,
+  footPivot: { x: 18, y: -6 },
 };
 
 // Outline width in unit space: thin like the drawing, with a pixel floor.
 const lineFor = (S) => clamp(1.7 / S, 1.4, 3.2);
 
 // Static parts shared by the live actor and the sprite image.
-const sproutSVG = () => `<path ${L} d="M-4 -130 C-5 -140 -3 -147 1 -152 L6 -150 C2 -145 0 -139 1 -130 Z" fill="${STEM_BROWN}"/><path ${L} d="M4 -149 C12 -160 26 -162 38 -152 C30 -141 14 -140 4 -149 Z" fill="${LEAF_GREEN}"/><path d="M8 -150 Q23 -152 34 -151" fill="none" stroke="#4e7d33" stroke-width="2" stroke-linecap="round"/>`;
-const footSVG = (p, s) => `<rect ${L} x="${s * 16 - 5}" y="-14" width="10" height="10" rx="5" fill="${p.leg}"/><ellipse ${L} cx="${s * 16}" cy="-6" rx="12" ry="7" fill="${CREAM}"/>`;
-const bodySVG = (p) => `<path d="${G.bodyFill}" fill="${p.body}"/><path ${L} d="${G.bodyFill}" fill="none"/>`;
-const headSVG = () => `<ellipse ${L} cx="0" cy="${G.face.cy}" rx="${G.face.rx}" ry="${G.face.ry}" fill="${CREAM}"/>`;
-const STYLE = `.dk-l,.dk-f,.dk-t{stroke:${INK};stroke-linecap:round;stroke-linejoin:round}.dk-l{stroke-width:var(--dkw)}.dk-f{stroke-width:calc(var(--dkw) * 1.5)}.dk-t{stroke-width:calc(var(--dkw) * 0.55)}`;
+// Short stub of a stem with one clearly readable leaf, planted in the top dip.
+const sproutSVG = () => `<path ${L} d="M-3 -118 C-5 -126 -6 -132 -3 -138 L3 -137 C1 -131 1 -125 3 -118 Z" fill="${STEM_BROWN}"/><path ${L} d="M2 -136 C9 -147 24 -151 34 -144 C26 -132 10 -129 2 -136 Z" fill="${LEAF_GREEN}"/><path d="M6 -138 Q19 -142 30 -143" fill="none" stroke="#4e7d33" stroke-width="1.9" stroke-linecap="round"/>`;
+// Stubby sticker shoes: a small ankle and a rounded shoe in the palette's leg colour.
+const footSVG = (p, s) => `<g><rect ${L} x="${s * 15 - 4.4}" y="-15" width="8.8" height="9" rx="4.4" fill="${p.leg}"/><ellipse ${L} cx="${s * 17}" cy="-6.5" rx="11" ry="6.2" fill="${p.leg}"/><ellipse cx="${s * 17 + s * 2}" cy="-8.6" rx="3.4" ry="1.6" fill="${CREAM}" opacity=".65"/></g>`;
+// Apple skin: flat fill, one outline, one soft gloss on the upper left.
+const bodySVG = (p) => `<path d="${G.bodyFill}" fill="${p.body}"/><path ${L} d="${G.bodyFill}" fill="none"/><path d="${G.gloss}" fill="#fff" opacity=".2"/>`;
+// No face panel any more: the head group only carries the sprout, the features
+// and the headwear. Kept as a function so both renderers stay in sync.
+const headSVG = () => '';
+const STYLE = `.dk-l,.dk-f,.dk-t{stroke:${INK};stroke-linecap:round;stroke-linejoin:round}.dk-l{stroke-width:var(--dkw)}.dk-f{stroke-width:calc(var(--dkw) * 1.5px)}.dk-t{stroke-width:calc(var(--dkw) * 0.55px)}`;
 
 let uid = 0;
 
@@ -149,7 +164,7 @@ export class Dopakichi {
     this.front = front;
     this.root = el('g', { class: 'dk' }, this.layer);
     this.root.style.setProperty('--dkw', this.lw);
-    this.shadow = el('ellipse', { rx: 40, ry: 7, fill: INK, opacity: 0.14 }, this.root);
+    this.shadow = el('ellipse', { rx: 46, ry: 7.5, fill: INK, opacity: 0.14 }, this.root);
     this.bodyG = el('g', {}, this.root);
     this.backG = el('g', {}, this.bodyG);
     this.feet = [-1, 1].map((s) => { const g = el('g', {}, this.bodyG); g.innerHTML = footSVG(p, s); return g; });
@@ -166,9 +181,9 @@ export class Dopakichi {
     this.mouthG = el('g', { transform: `translate(0 ${G.mouthY})` }, this.face);
     this.sweat = el('path', { d: 'M0 -12 Q6 -2 0 2 Q-6 -2 0 -12Z', fill: '#8fd3ff', class: 'dk-l', opacity: 0 }, this.face);
     this.faceWear = el('g', {}, this.headG);
-    // Head costumes were authored for the old head height; shift them down
-    // onto the apple dome.
-    this.headWear = el('g', { transform: 'translate(0 12)' }, this.headG);
+    // Headwear is seated per costume (COSTUMES[id].dy) on the apple dome, so
+    // caps, crowns and ribbons touch the fruit instead of floating above it.
+    this.headWear = el('g', {}, this.headG);
     this.armsFront = el('g', { class: 'dk-arms' }, front || this.root);
     // A gradient body colour cannot paint a thin stroke well; arms use a flat colour.
     const armCol = p.flat || p.body;
@@ -202,6 +217,7 @@ export class Dopakichi {
   setCostume(id) {
     this.costume = id && COSTUMES[id] ? id : null;
     const c = this.costume ? COSTUMES[this.costume] : {};
+    this.headWear.setAttribute('transform', `translate(0 ${c.dy || 0})`);
     this.headWear.innerHTML = c.head || '';
     this.faceWear.innerHTML = c.face || '';
     this.backG.innerHTML = c.back || '';
@@ -584,7 +600,7 @@ export class Dopakichi {
       this.setFace('wide', 'puff');
       this.cheekPuff = 1;
       this.sweat.setAttribute('opacity', 1);
-      this.sweat.setAttribute('transform', 'translate(46 -130)');
+      this.sweat.setAttribute('transform', 'translate(52 -112)');
       this.shake = 1.4;
       this.hands.forEach((h) => { h.raise = 0.55; });
     } else {
@@ -609,14 +625,15 @@ export class Dopakichi {
 export function dopakichiSprite(palette = 'pink', size = 128) {
   const p = PALETTES[palette];
   const { eye, cheek } = G;
-  const tip = (s) => ({ x: s * 60, y: -146 });
-  const arm = (s) => `M${s * G.shoulder.x} ${G.shoulder.y} Q${s * 56} -100 ${tip(s).x} ${tip(s).y}`;
-  const svg = `<svg xmlns="${NS}" viewBox="-110 -170 220 176" width="${size}" height="${size * 176 / 220}">
+  const armCol = p.flat || p.body;
+  const tip = (s) => ({ x: s * 62, y: -148 });
+  const arm = (s) => `M${s * G.shoulder.x} ${G.shoulder.y} Q${s * 64} -102 ${tip(s).x} ${tip(s).y}`;
+  const svg = `<svg xmlns="${NS}" viewBox="-86 -176 172 182" width="${size}" height="${size * 182 / 172}">
   <style>svg{--dkw:3.4}${STYLE}</style>
   ${footSVG(p, -1)}${footSVG(p, 1)}${bodySVG(p)}${sproutSVG()}${headSVG()}
   ${[-1, 1].map((s) => `<ellipse cx="${s * cheek.x}" cy="${cheek.y}" rx="${cheek.rx}" ry="${cheek.ry}" fill="${p.cheek}"/><g transform="translate(${s * eye.x} ${eye.y})">${EYE.happy()}</g>`).join('')}
   <g transform="translate(0 ${G.mouthY})">${MOUTH.grin}</g>
-  ${[-1, 1].map((s) => `<path d="${arm(s)}" fill="none" stroke="${INK}" stroke-width="${G.arm + 6.8}" stroke-linecap="round"/><path d="${arm(s)}" fill="none" stroke="${p.body}" stroke-width="${G.arm}" stroke-linecap="round"/><circle class="dk-l" cx="${tip(s).x}" cy="${tip(s).y}" r="${G.hand}" fill="${p.body}"/>`).join('')}
+  ${[-1, 1].map((s) => `<path d="${arm(s)}" fill="none" stroke="${INK}" stroke-width="${G.arm + 6.8}" stroke-linecap="round"/><path d="${arm(s)}" fill="none" stroke="${armCol}" stroke-width="${G.arm}" stroke-linecap="round"/><circle class="dk-l" cx="${tip(s).x}" cy="${tip(s).y}" r="${G.hand}" fill="${armCol}"/>`).join('')}
   </svg>`;
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -630,12 +647,13 @@ export function dopakichiSVG(palette = 'pink', costume = null) {
   const { eye, cheek } = G;
   const armCol = p.flat || p.body;
   const rb = p.body.startsWith('url(') ? '<defs><linearGradient id="dk-rainbow" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#ff97bf"/><stop offset=".33" stop-color="#ffd452"/><stop offset=".66" stop-color="#5eddb8"/><stop offset="1" stop-color="#8fb4ff"/></linearGradient></defs>' : '';
-  return `<svg xmlns="${NS}" viewBox="-70 -170 140 180" aria-hidden="true">${rb}<style>svg{--dkw:3.4}${STYLE}</style>
+  const viewBox = costume === 'wizard' ? '-76 -220 152 226' : costume === 'crown' ? '-76 -182 152 188' : '-76 -172 152 178';
+  return `<svg xmlns="${NS}" viewBox="${viewBox}" aria-hidden="true">${rb}<style>svg{--dkw:3.4}${STYLE}</style>
   ${c.back || ''}${footSVG(p, -1)}${footSVG(p, 1)}${bodySVG(p)}${sproutSVG()}${headSVG()}
   ${[-1, 1].map((s) => `<ellipse cx="${s * cheek.x}" cy="${cheek.y}" rx="${cheek.rx}" ry="${cheek.ry}" fill="${p.cheek}"/><g transform="translate(${s * eye.x} ${eye.y})">${EYE.open(p.body.startsWith('url(') ? { body: armCol } : p)}</g>`).join('')}
   <g transform="translate(0 ${G.mouthY})">${MOUTH.smile}</g>
   ${[-1, 1].map((s) => `<circle class="dk-l" cx="${s * G.rest.x}" cy="${G.rest.y}" r="${G.hand}" fill="${armCol}"/>`).join('')}
-  ${c.face || ''}<g transform="translate(0 12)">${c.head || ''}</g></svg>`;
+  ${c.face || ''}<g transform="translate(0 ${c.dy || 0})">${c.head || ''}</g></svg>`;
 }
 
 export function startActors(list, getCtx) {

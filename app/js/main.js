@@ -1596,6 +1596,7 @@ function updateSubjectUI() {
     subChinese.setAttribute('aria-selected', String(isChinese));
   }
   const ribbon = $('.logo-ribbon');
+  body.classList.toggle('subject-chinese', isChinese);
   if (isChinese) {
     if (ribbon) {
       const iTags = ribbon.querySelectorAll('i');
@@ -1736,8 +1737,9 @@ onFrame((dt, t) => {
   st.reach = lerp(st.reach, S.reach ? 1 : 0, Math.min(1, dt * 5));
   st.hue += dt * 0.03 * S.visualE;
   const hc = hero.headCenter;
-  st.cx = lerp(st.cx || hc.x, S.screen === 'play' ? stage.getBoundingClientRect().left + stage.clientWidth / 2 : innerWidth / 2, Math.min(1, dt * 3));
-  st.cy = lerp(st.cy || hc.y, S.screen === 'play' ? stage.getBoundingClientRect().top + stage.clientHeight * 0.55 : innerHeight * 0.4, Math.min(1, dt * 3));
+  const stageRect = S.screen === 'play' ? stage.getBoundingClientRect() : null;
+  st.cx = lerp(st.cx || hc.x, stageRect ? stageRect.left + stageRect.width / 2 : innerWidth / 2, Math.min(1, dt * 3));
+  st.cy = lerp(st.cy || hc.y, stageRect ? stageRect.top + stageRect.height * 0.55 : innerHeight * 0.4, Math.min(1, dt * 3));
   bg.render(t);
   fx.update(dt);
   fx.draw();
@@ -3023,8 +3025,7 @@ addEventListener('resize', () => requestAnimationFrame(() => {
   };
   $('#logo-burst-path').setAttribute('d', star(96, 66, 14, 0.14, 7));
   $('#logo-burst-inner').setAttribute('d', star(70, 52, 14, 0.1, 3));
-  const burst = $('.logo-burst');
-  onFrame((dt, t) => { if (S.screen === 'title' && !S.reduced) burst.style.setProperty('--spin', (t / 1000 * 10 * (0.3 + S.motion)) % 360); });
+  // The title badge is static; no per-frame style writes for decoration.
 })();
 
 function updateI18nDOM() {
