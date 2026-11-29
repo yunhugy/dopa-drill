@@ -1093,3 +1093,31 @@ body.reduced .ch-sentence .cell.input.ch-target { animation: none !important; }
   #screen-title .title-stage { height: 120px; }
   #screen-title .logo { --fs: 36px; min-height: 46px; margin-top: 0; }
 }
+
+/* ------------------------------------------------------------ reduced motion */
+/* `body.reduced` is set from the in-app motion setting (0 = off). The rules
+   below stop flashing, blinking and spinning for every element, including the
+   ones that had no override before (the last-cell warning tag, the input cell,
+   the hint glow, the marquee, stamps and pop-ins). Nothing is hidden and no
+   colour changes: the warning keeps its border/text, it just stops blinking. */
+body.reduced *,
+body.reduced *::before,
+body.reduced *::after {
+  animation-duration: .001s !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  transition-duration: .001s !important;
+}
+/* Spelled out for the two the audit flagged, so the intent is greppable. */
+body.reduced .reach-tag,
+body.reduced .cell.input.active,
+body.reduced .hint-glow,
+body.reduced .pip.now,
+body.reduced .marquee,
+body.reduced .spot,
+body.reduced .logo *,
+body.reduced .dopa-sheen,
+body.reduced .cal-pop,
+body.reduced .node,
+body.reduced .demo-tag,
+body.reduced .stamp-in { animation: none !important; }

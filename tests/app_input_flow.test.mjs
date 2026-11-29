@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { makeRng, makeProblem } from '../app/js/problems.js';
 import { extraPoints } from '../app/js/scoring.js';
+import * as qs from '../app/js/quests.js';
 
 const MAIN_URL = new URL('../app/js/main.js', import.meta.url);
 // DOPA_MAIN_JS is only used to replay this suite against a baseline copy of
@@ -39,6 +40,11 @@ const PRODUCTION = [
   'burstKinds', 'renderSheet', 'fitSheet', 'activate', 'pressVisual', 'press',
   'carry', 'erase', 'onCorrect', 'onWrong', 'updateTally', 'clearProblem',
   'setupProblem',
+  // The flow clock and the run-closing guard are production code too: the
+  // confirmation dialog and a hidden page share them.
+  'flowPaused', 'flowNow', 'holdFlow', 'releaseFlow', 'waitFlowFree',
+  'closeRun', 'noteChineseProblem', 'openConfirm', 'closeConfirm', 'finale',
+  'endExtra', 'renderChineseSheet', 'showResult', 'showFinal',
 ];
 
 // ---------------------------------------------------------------- fake DOM
@@ -91,6 +97,7 @@ class FakeEl {
   querySelector() { return null; }
   querySelectorAll() { return []; }
   setAttribute(name, value) { this[name] = value; }
+  focus() { this.focused = true; }
   addEventListener() {}
   removeEventListener() {}
   getBoundingClientRect() {
@@ -142,8 +149,8 @@ function makeClock() {
 // ---------------------------------------------------------------- harness
 function harness({ problem, next = [], reduced = false } = {}) {
   const clock = makeClock();
-  const calls = { correct: 0, wrong: 0, carry: 0, hanamaru: 0, celebrate: 0, noteProblem: [] };
-  const inject = { hanamaru: null, celebrate: null, capsuleDone: null, carry: null, fxBurst: null };
+  const calls = { correct: 0, wrong: 0, carry: 0, hanamaru: 0, celebrate: 0, noteProblem: [], chinese: [], solve: [], result: 0, final: 0 };
+  const inject = { hanamaru: null, celebrate: null, capsuleDone: null, carry: null, fxBurst: null, finale: null, audioFinale: null, gong: null, bigStamp: null, result: null, final: null, addRecord: null, notePlay: null };
   const captured = [];
   const nextQueue = [...next];
 
@@ -181,15 +188,20 @@ function harness({ problem, next = [], reduced = false } = {}) {
     digitsDone: 0, digitsTotal: 1, reduced, motion: 1, confirm: false,
     dopa: { L: 0, shown: 0, unit: '' }, kick: 0, flash: 0, shake: 0,
     cells: {}, lines: {}, idleAt: 0, busyUntil: 0, qStart: 0, qMisses: 0, qMs: 0,
-    stepMisses: 0, clearing: null,
+    stepMisses: 0, clearing: null, comboPeak: 0,
+    wrongList: [], newUnlocks: [], newMastered: [], newStars: {}, plan_: null,
+    pauseReasons: [], pauseTotal: 0, pauseAt: 0, flowWaiters: [], resultRun: null, finalRun: null,
     plan: { mode: 'level', isChinese: false, legacy: false, extra: () => problem },
   };
 
   const audio = {
+    now: () => clock.now(),
     unlock() {}, startMusic() {}, jingle() {}, keyTap() {}, grab() {},
     place() {}, erase() {}, land() {}, play() {}, unit() {}, setReach() {},
     correct() { calls.correct += 1; },
     wrong() { calls.wrong += 1; },
+    finale() { if (inject.audioFinale) inject.audioFinale(); },
+    gong() { if (inject.gong) inject.gong(); },
     clear() {}, reachHit() {},
   };
 
@@ -226,14 +238,38 @@ function harness({ problem, next = [], reduced = false } = {}) {
     getLanguage: () => 'ja',
   };
 
-  const store = { load: () => ({}), save() {}, dayKey: () => '2024-01-01' };
+  const store = {
+    load: () => ({}), save() {}, dayKey: () => '2024-01-01',
+    addRecord(rec) { if (inject.addRecord) inject.addRecord(rec); return { id: 'rec-1' }; },
+    updateRecord(id, patch) { return { id, ...patch }; },
+  };
+  const statsObj = {};
+  const growth = {
+    noteSolve(_s, info) { calls.solve.push(info); },
+    notePlay(_s, info) { if (inject.notePlay) inject.notePlay(info); },
+    noteDopa() {},
+  };
 
   const stubs = {
     $: el,
     $$: (selector) => document.querySelectorAll(selector),
     S, sheet, card, stage, body, padButtons: {},
-    document, audio, hero, crowd: [], fx, fxBack, i18n, store,
+    document, audio, hero, crowd: [], fx, fxBack, i18n, store, growth,
+    recording: () => true,
+    stats: () => statsObj,
+    layoutActors() {}, setConfirmFace() {},
+    bigStamp() { if (inject.bigStamp) inject.bigStamp(); },
+    ul: { variant: (v) => v || 'classic' },
+    BASIC_SCORE: 100, EXTRA_MS: 90000, fmtTime: () => '0:00', fmtDopa: () => '0',
+    modeName: () => 'mode', renderSkillNews() {}, renderGrowth() {}, renderQuestMini() {},
+    checkTrophies: () => [], setReviewButton() {}, countUp() {},
+    // The real showResult / showFinal run; reaching their last step (the screen
+    // switch) is how the tests see that a run was closed.
+    showScreen(name) { S.screen = name; if (name === 'result') calls.result += 1; if (name === 'final') calls.final += 1; },
+    demoAfterResult() {},
+    FINALES: { classic: async () => { if (inject.finale) await inject.finale(); } },
     noteProblem(p, firstTry) { calls.noteProblem.push({ p, firstTry }); },
+    questNote(ev) { if (ev && ev.type === 'solve') calls.chinese.push(ev); },
     hanamaru(...args) {
       calls.hanamaru += 1;
       if (inject.hanamaru) return inject.hanamaru(...args);
@@ -243,7 +279,6 @@ function harness({ problem, next = [], reduced = false } = {}) {
       if (inject.celebrate) return inject.celebrate(...args);
     },
     capsuleDone() { if (inject.capsuleDone) return inject.capsuleDone(); return false; },
-    finale: async () => {},
     pointsPop() {}, endReach() {}, markChineseSeen() {}, giveHelp() {},
     armCombo() {}, addCombo() {}, breakCombo() {}, bumpDopa() {},
     startReach() {}, showCombo() {}, popEl() {}, reveal() {},
@@ -255,7 +290,8 @@ function harness({ problem, next = [], reduced = false } = {}) {
     tween: (ms, fn) => { fn(1); return Promise.resolve(); },
     wait: (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms)),
     centerOf: () => ({ x: 10, y: 10 }),
-    clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)),
+    // Same defaults as core.js: production calls clamp(E) with one argument.
+    clamp: (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v)),
     lerp: (a, b, t) => a + (b - a) * t,
     easeOutBack: (x) => x, easeOutCubic: (x) => x, easeInCubic: (x) => x,
     easeInOutCubic: (x) => x, easeOutQuint: (x) => x,
@@ -292,6 +328,10 @@ async function start(h, p = h.initial) {
 }
 
 const advance = (h, ms) => h.clock.advance(ms);
+// The fake clock moves its time to the target before flushing the promise
+// chain, so a timer registered by that chain lands after the target. Two
+// steps let a chain that only schedules its wait after an await run.
+const settle = async (h, ms) => { await advance(h, 0); await advance(h, ms); };
 const inputText = (h, id) => h.S.cells[id]?.textContent;
 
 // ---------------------------------------------------------------- answer path
@@ -715,4 +755,363 @@ test('hero.carry throwing on the last digit still advances via the fallback', as
   assert.equal(h.S.qi, 1);
   assert.equal(h.S.problem, next);
   assert.equal(h.S.ready, true);
+});
+
+// ------------------------------------------- confirmation dialog vs. the flow
+// Regression: the dialog froze the clocks but not setTimeout, so a question
+// could change underneath it and the blind `qStart += paused` compensation
+// then gave the new question a negative time (-620 ms in the browser).
+test('a dialog opened while the question clears keeps the question and its time', async () => {
+  const p = makeProblem('g2-kuku891', makeRng(18));
+  const next = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p, next: [next] });
+  await start(h);
+
+  h.ctx.press('5');
+  h.ctx.press('4');
+  await advance(h, 100);
+  h.ctx.openConfirm({ title: 't', msg: 'm', yes: 'y', no: 'n', onYes() {} });
+  await advance(h, 1350); // the transition timer runs out behind the dialog
+
+  assert.equal(h.S.qi, 0, 'the question index must not move behind the dialog');
+  assert.equal(h.S.problem, p, 'the question stays the one that was answered');
+  assert.equal(h.S.ready, false, 'input stays locked while the dialog is open');
+
+  h.ctx.closeConfirm();
+  await advance(h, 100);
+  assert.equal(h.S.qi, 1, 'the next question starts after the dialog closes');
+  assert.equal(h.S.problem, next);
+  assert.equal(h.S.ready, true);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  assert.ok(h.S.qMs >= 0, `question time must not be negative (got ${h.S.qMs})`);
+  await advance(h, 2000);
+  assert.equal(h.S.solved, 2, 'both questions are scored exactly once');
+  assert.equal(h.calls.noteProblem.length, 2);
+});
+
+test('a dialog opened after the answer was scored does not shift the next question', async () => {
+  const p = makeProblem('g2-kuku891', makeRng(18));
+  const next = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p, next: [next] });
+  await start(h);
+
+  h.ctx.press('5');
+  h.ctx.press('4');
+  const answeredMs = h.S.qMs;
+  await advance(h, 2000);
+  assert.equal(h.S.qi, 1);
+  assert.equal(h.S.ready, true);
+
+  h.ctx.openConfirm({ title: 't', msg: 'm', yes: 'y', no: 'n', onYes() {} });
+  await advance(h, 2000);
+  h.ctx.closeConfirm();
+  await advance(h, 50);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  assert.ok(h.S.qMs >= 0, `question time must not be negative (got ${h.S.qMs})`);
+  assert.ok(h.S.qMs < 1500, 'the dialog time is not charged to the question');
+  assert.equal(answeredMs >= 0, true);
+  await advance(h, 2000);
+  assert.equal(h.S.solved, 2);
+});
+
+test('dialog time is not charged to a question that was open when it appeared', async () => {
+  const p = makeProblem('g2-kuku891', makeRng(18));
+  const h = harness({ problem: p });
+  await start(h);
+
+  h.ctx.press('5'); // half answered, first digit in
+  h.ctx.openConfirm({ title: 't', msg: 'm', yes: 'y', no: 'n', onYes() {} });
+  await advance(h, 5000);
+  h.ctx.closeConfirm();
+  await advance(h, 50);
+  h.ctx.press('4');
+  assert.ok(h.S.qMs >= 0 && h.S.qMs < 1000, `5 s in the dialog must not count (got ${h.S.qMs})`);
+});
+
+test('the last problem waits for the dialog, then shows the result exactly once', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.N = 1;
+  await start(h);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  await settle(h, 100);
+  h.ctx.openConfirm({ title: 't', msg: 'm', yes: 'y', no: 'n', onYes() {} });
+  await advance(h, 3000);
+  assert.equal(h.calls.result, 0, 'no result screen behind the dialog');
+  assert.equal(h.S.screen, 'play');
+
+  h.ctx.closeConfirm();
+  await settle(h, 3000);
+  assert.equal(h.calls.result, 1, 'the result screen appears once the dialog closes');
+  assert.equal(h.S.solved, 1);
+});
+
+test('closeRun closes a run once and never revives a run that was left', () => {
+  const h = harness({ problem: makeProblem('g2-kuku25', makeRng(29)) });
+  h.S.screen = 'play';
+  h.S.run = 3;
+  assert.equal(h.ctx.closeRun('result', 3), true);
+  assert.equal(h.ctx.closeRun('result', 3), false, 'the same run cannot close twice');
+  assert.equal(h.calls.result, 1);
+
+  assert.equal(h.ctx.closeRun('result', 2), false, 'an old run must not come back');
+  assert.equal(h.calls.result, 1);
+
+  h.S.run = 4;
+  h.S.screen = 'play';
+  assert.equal(h.ctx.closeRun('final', 4), true);
+  assert.equal(h.ctx.closeRun('final', 4), false);
+  assert.equal(h.calls.final, 1);
+
+  h.S.screen = 'title';
+  h.S.run = 5;
+  assert.equal(h.ctx.closeRun('final', 5), false, 'nothing is shown off the play screen');
+});
+
+// ------------------------------------------- finale / endExtra isolation
+test('a throwing finale sound still shows the result screen', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.N = 1;
+  h.inject.audioFinale = () => { throw new Error('injected audio.finale'); };
+  await start(h);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  await settle(h, 4000);
+
+  assert.equal(h.S.solved, 1, 'the problem is still scored');
+  assert.equal(h.calls.result, 1, 'the result screen is shown');
+  assert.equal(h.S.screen, 'result');
+  assert.equal(h.S.ready, false, 'no duplicate answering after the finale');
+});
+
+test('a throwing finale animation still shows the result screen', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.N = 1;
+  h.inject.finale = () => { throw new Error('injected FINALES.classic'); };
+  await start(h);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  await settle(h, 4000);
+
+  assert.equal(h.calls.result, 1);
+  assert.equal(h.S.screen, 'result');
+});
+
+test('the finale does not show a result for a run the player already left', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.N = 1;
+  let release;
+  h.inject.finale = () => new Promise((resolve) => { release = resolve; });
+  await start(h);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  await settle(h, 200);
+  h.S.run += 1; // back to the title / a new game while the finale runs
+  release();
+  await settle(h, 4000);
+
+  assert.equal(h.calls.result, 0, 'the old run must not come back');
+});
+
+test('a failing result save is reported and the result screen still renders', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.N = 1;
+  h.inject.addRecord = () => { throw new Error('injected addRecord'); };
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => { errors.push(args.join(' ')); };
+  try {
+    await start(h);
+    h.ctx.press('1');
+    h.ctx.press('0');
+    await settle(h, 4000);
+  } finally { console.error = realError; }
+
+  assert.equal(h.calls.result, 1, `the result screen is shown (errors: ${errors.join(' | ')})`);
+  assert.equal(h.S.screen, 'result');
+  assert.equal(h.S.record, null);
+  assert.ok(errors.some((e) => e.includes('Result save failed')), 'the failure is not swallowed');
+  assert.equal(h.document.querySelector('#r-ok').innerHTML.startsWith('1'), true, 'the screen is still filled in');
+});
+
+test('endExtra isolates its effects and shows the final screen exactly once', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.mode = 'extra';
+  h.S.extra = { score: 0, solved: 0, misses: 0, end: 0, over: false };
+  h.inject.gong = () => { throw new Error('injected gong'); };
+  h.inject.bigStamp = () => { throw new Error('injected bigStamp'); };
+  await start(h);
+
+  const a = h.ctx.endExtra();
+  const b = h.ctx.endExtra(); // the frame loop can fire twice
+  await settle(h, 2000);
+  await Promise.all([a, b]);
+
+  assert.equal(h.S.extra.over, true);
+  assert.equal(h.calls.final, 1, 'the final screen is shown once');
+  assert.equal(h.S.ready, false, 'no answering after the extra time is over');
+});
+
+test('endExtra after leaving play does not show the final screen', async () => {
+  const h = harness({ problem: makeProblem('g2-kuku25', makeRng(29)) });
+  h.S.mode = 'extra';
+  h.S.extra = { score: 0, solved: 0, misses: 0, end: 0, over: false };
+  h.S.screen = 'title';
+  const done = h.ctx.endExtra();
+  await settle(h, 2000);
+  await done;
+  assert.equal(h.calls.final, 0);
+});
+
+// ------------------------------------------- hidden page / background time
+test('a hidden page freezes the flow clock: no extra time and no question time is lost', async () => {
+  const h = harness({ problem: makeProblem('g2-kuku25', makeRng(29)) });
+  await start(h);
+  h.S.extra.end = h.ctx.flowNow() + 90000;
+  h.S.qStart = h.ctx.flowNow();
+  const before = h.ctx.flowNow();
+
+  h.ctx.holdFlow('hidden');
+  await advance(h, 30000);
+  assert.equal(h.ctx.flowNow(), before, 'the flow clock stands still while hidden');
+  assert.equal(h.S.extra.end - h.ctx.flowNow(), 90000, 'the extra countdown is untouched');
+  assert.equal(h.ctx.flowNow() - h.S.qStart, 0, 'the question time is untouched');
+
+  h.ctx.releaseFlow('hidden');
+  assert.equal(h.ctx.flowNow(), before, 'coming back does not jump forward');
+  await advance(h, 1000);
+  assert.equal(h.ctx.flowNow(), before + 1000, 'the clock runs again after returning');
+});
+
+test('the dialog and a hidden page share one pause and release independently', async () => {
+  const h = harness({ problem: makeProblem('g2-kuku25', makeRng(29)) });
+  await start(h);
+  const before = h.ctx.flowNow();
+
+  h.ctx.holdFlow('confirm');
+  await advance(h, 1000);
+  h.ctx.holdFlow('hidden');
+  await advance(h, 2000);
+  h.ctx.releaseFlow('confirm');
+  await advance(h, 1000);
+  assert.equal(h.ctx.flowNow(), before, 'still paused by the hidden page');
+
+  h.ctx.releaseFlow('hidden');
+  assert.equal(h.ctx.flowNow(), before, 'the whole span is charged once');
+  await advance(h, 500);
+  assert.equal(h.ctx.flowNow(), before + 500);
+});
+
+// ------------------------------------------- Chinese shares the statistics
+function chineseProblem(missing = '春', suffix = '风') {
+  return {
+    kind: 'chinese', subject: 'chinese', subType: 'idiom', title: 'chineseTitle', text: `[ ? ]${suffix}`,
+    rawQuestion: { prefix: '一', suffix, missing, explanation: 'explanation' },
+    options: [missing, '夏'], answer: missing, answerText: missing, explanation: 'explanation',
+    rows: 3, cols: 7, bracket: null, lines: [],
+    cells: [{ id: 'ch-target', r: 1, c: 3, cs: 2, text: missing, kind: 'input', cls: 'ch-target' }],
+    steps: [{ cell: 'ch-target', digit: missing, label: 'pick', help: { text: 'help' } }],
+  };
+}
+
+test('a Chinese answer feeds the shared statistics and the daily quests', async () => {
+  const p = chineseProblem();
+  const next = chineseProblem('夏', '天');
+  const h = harness({ problem: p, next: [next] });
+  h.S.subject = 'chinese';
+  h.S.plan = { mode: 'level', isChinese: true, grade: 1, deck: null, extra: () => p };
+  await start(h);
+
+  h.ctx.press('春');
+  await advance(h, 2000);
+
+  assert.equal(h.calls.noteProblem.length, 0, 'no math mistake queue / skill progress for Chinese');
+  assert.equal(h.S.solved, 1);
+  assert.equal(h.calls.solve.length, 1, 'the shared statistics see the answer');
+  const s = h.calls.solve[0];
+  assert.equal(s.cells, 1, 'one Chinese question is one answer cell');
+  assert.equal(s.firstTry, true);
+  assert.equal(s.misses, 0);
+  assert.equal(s.review, false);
+  assert.equal(s.extra, false);
+  assert.equal(s.extraSolved, 0);
+
+  assert.equal(h.calls.chinese.length, 1, 'the quest board sees the answer');
+  const ev = h.calls.chinese[0];
+  assert.equal(ev.type, 'solve');
+  assert.equal(ev.firstTry, true);
+  assert.equal(ev.skill, null);
+  assert.equal(ev.skillState, null);
+  assert.equal(ev.review, false);
+  assert.equal(ev.extra, false);
+});
+
+test('Chinese answers move first-try / extra quests but never new / learn / review ones', async () => {
+  const state = {
+    day: '2024-01-01', rewarded: false,
+    list: ['first5', 'new1', 'learn10', 'review1', 'extra5'].map((id) => ({ id, goal: 10, prog: 0, done: false })),
+  };
+  const ev = { type: 'solve', firstTry: true, review: false, extra: true, skill: null, skillState: null, subject: 'chinese' };
+  qs.questEvent(state, ev);
+  const prog = Object.fromEntries(state.list.map((q) => [q.id, q.prog]));
+  assert.equal(prog.first5, 1, 'first-try quest progresses in Chinese');
+  assert.equal(prog.extra5, 1, 'extra quest progresses in Chinese');
+  assert.equal(prog.new1, 0, 'the math NEW quest does not progress');
+  assert.equal(prog.learn10, 0, 'the math learning quest does not progress');
+  assert.equal(prog.review1, 0, 'the math review quest does not progress');
+
+  // A math answer still carries the skill state, so those quests still work.
+  const mathEv = { type: 'solve', firstTry: true, review: false, extra: false, skill: 'g1-add', skillState: 'new' };
+  qs.questEvent(state, mathEv);
+  const after = Object.fromEntries(state.list.map((q) => [q.id, q.prog]));
+  assert.equal(after.new1, 1);
+  assert.equal(after.learn10, 1);
+});
+
+test('the math path still records the skill and the answer-cell count', async () => {
+  const p = makeProblem('g2-kuku891', makeRng(18));
+  const next = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p, next: [next] });
+  await start(h);
+  h.ctx.press('5');
+  h.ctx.press('4');
+  await advance(h, 2000);
+  assert.equal(h.calls.noteProblem.length, 1, 'math keeps the mistake queue / skill progress');
+  assert.equal(h.calls.solve.length, 0, 'math statistics stay inside noteProblem');
+});
+
+// ------------------------------------------- result screen bookkeeping
+test('notePlay receives the grade and the weekday for the trophy flags', async () => {
+  const p = makeProblem('g2-kuku25', makeRng(29));
+  const h = harness({ problem: p });
+  h.S.N = 1;
+  h.S.plan = { mode: 'grade', grade: 4, extra: () => p };
+  const seen = [];
+  h.inject.notePlay = (info) => seen.push(info);
+  await start(h);
+
+  h.ctx.press('1');
+  h.ctx.press('0');
+  await settle(h, 4000);
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].grade, 4, 'grade-play trophies need the grade');
+  assert.equal(seen[0].mode, 'grade');
+  assert.equal(seen[0].weekday, new Date().getDay(), 'the Sunday flag needs the weekday');
+  assert.equal(typeof seen[0].timeMs, 'number');
+  assert.equal(seen[0].day, '2024-01-01');
 });

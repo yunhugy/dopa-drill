@@ -9,6 +9,7 @@ import { FX } from './fx.js';
 import { Backdrop } from './bg.js';
 import * as store from './store.js';
 import { createGuide } from './guide.js';
+import { createModalFocus } from './modal-focus.js';
 import { SKILLS, SKILL, LANES, DEPTH } from './skills.js';
 import { ORDER, emptyProgress, recordResult, stateOf, masteryRatio, starsOf, nextStar, STAR_MAX, pickCapsule, useCapsule, rustyOf, gradePlan, levelPlan, reviewPlan, problemFor, frontier, isUnlocked, relockTargets, relockSkill, TREE_LAYOUT } from './session.js';
 import * as growth from './growth.js';
@@ -41,8 +42,18 @@ const card = $('#card');
 const stage = $('#stage');
 const padButtons = Object.fromEntries($$('#pad button').map((b) => [b.dataset.key, b]));
 
+// localStorage can be missing or blocked (private mode, embedded webviews,
+// file://): touching it may throw a SecurityError, so every access is guarded.
+// Reading the subject here used to throw at module scope and kill the app.
+function readLocal(key) {
+  try { const st = globalThis.localStorage; return st ? st.getItem(key) : null; } catch { return null; }
+}
+function writeLocal(key, value) {
+  try { const st = globalThis.localStorage; if (!st) return false; st.setItem(key, value); return true; } catch { return false; }
+}
+
 const S = {
-  screen: 'title', subject: (typeof localStorage !== 'undefined' ? localStorage.getItem('dopa-subject') : null) || 'math', chDeck: null, N: 10, rng: null, qi: 0, problems: [], problem: null, step: 0,
+  screen: 'title', subject: readLocal('dopa-subject') === 'chinese' ? 'chinese' : 'math', chDeck: null, N: 10, rng: null, qi: 0, problems: [], problem: null, step: 0,
   E: 0.06, visualE: 0.02, level: 0, ready: false, reach: false, shownWrong: null, wrongInQ: false,
   firstTry: 0, solved: 0, misses: 0, combo: 0, comboEnd: 0, comboLimit: 1, startT: 0, endT: 0, targetMs: 0, mode: 'basic',
   extra: { score: 0, solved: 0, misses: 0, end: 0, over: false }, digitsDone: 0, digitsTotal: 1,
@@ -56,6 +67,29 @@ const guide = createGuide({ hero, reduced: () => S.reduced, onClose: () => {
   requestAnimationFrame(layoutActors);
   checkLoginBonus();
 } });
+
+// The dialogs are plain `hidden`-toggled divs, so nothing made the shell behind
+// them unfocusable and Tab could walk into the play screen. This controller
+// watches the dialogs' `hidden` attribute (no open/close calls from here, so the
+// existing flows stay the only thing that shows and hides them): while one is
+// open the shell is inert and Tab cycles inside the top-most dialog, closing
+// restores focus. It never touches Escape — that chain lives in the keydown
+// handler further down — and the first-run guide keeps its own trap: it sets
+// app.inert itself, is above the dialogs (z-index 10), and every dialog opener
+// refuses to run while S.guideOpen, so the two never own input at once.
+createModalFocus({ app: $('#app') }).start();
+
+// While a dialog is open the shell is inert, and the controller only lifts that
+// in its observer microtask — so a focus() that a close handler runs in the same
+// task is still refused and the dialog's own button keeps focus. Restoring one
+// frame later lands after the release; if another dialog opened meanwhile the
+// shell is inert again and the call is simply ignored.
+const restoreFocus = (el) => {
+  if (!el || !el.focus) return;
+  el.focus({ preventScroll: true });
+  requestAnimationFrame(() => { if (el.isConnected) el.focus({ preventScroll: true }); });
+};
+
 function openGuide(help = false) {
   if (S.demo || S.screen !== 'title' || S.guideOpen || S.settingsOpen || S.bonusOpen || S.hammerOpen || S.trophyOpen || S.confirm || S.scene) return;
   clearTimeout(titleRewardTimer);
@@ -66,6 +100,48 @@ function openGuide(help = false) {
 // ---------------------------------------------------------------- utilities
 const fmtTime = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const now = () => performance.now();
+
+// ---------------------------------------------------------------- flow clock
+// One pause model for the confirmation dialog and for a hidden page. While a
+// reason is held the play clocks stand still, so neither dialog time nor
+// background time can leak into a question, a run or the extra countdown.
+// (core.js keeps its own visibility handling for rendering only; this clock
+// governs game logic and is independent of it.)
+// Reasons are held as names so the dialog and the hidden page can overlap.
+function flowPaused() { return (S.pauseReasons || []).length > 0; }
+function flowNow() {
+  const t = now();
+  return t - (S.pauseTotal || 0) - (flowPaused() ? t - S.pauseAt : 0);
+}
+function holdFlow(reason) {
+  const list = S.pauseReasons || (S.pauseReasons = []);
+  if (list.includes(reason)) return;
+  if (!list.length) S.pauseAt = now();
+  list.push(reason);
+}
+function releaseFlow(reason) {
+  const list = S.pauseReasons || (S.pauseReasons = []);
+  const i = list.indexOf(reason);
+  if (i < 0) return 0;
+  list.splice(i, 1);
+  if (list.length) return 0;
+  // pauseAt may legitimately be 0, so nullish (not falsy) fallback.
+  const paused = Math.max(0, now() - (S.pauseAt ?? now()));
+  S.pauseTotal = (S.pauseTotal || 0) + paused;
+  S.pauseAt = 0;
+  // The combo window still runs on the raw clock; give back the paused span.
+  if (S.screen === 'play' && S.combo >= 1) S.comboEnd += paused;
+  // Wake the flow (clearProblem / finale) that waited for the dialog to close.
+  const waiters = S.flowWaiters || [];
+  S.flowWaiters = [];
+  waiters.forEach((fn) => { try { fn(); } catch { /* one waiter must not block the rest */ } });
+  return paused;
+}
+// The dialog freezes the clocks, not the timers: a question must never change
+// underneath it. Callers await this before advancing to the next problem.
+async function waitFlowFree() {
+  while (flowPaused()) await new Promise((resolve) => { (S.flowWaiters || (S.flowWaiters = [])).push(resolve); });
+}
 
 function setLevelClasses(L) {
   for (let i = 0; i <= 10; i++) body.classList.toggle(`lv${i}`, i <= L);
@@ -136,12 +212,17 @@ function questCtx() {
   const prog = progress();
   const st = stats();
   const states = SKILLS.map((x) => stateOf(prog, x.id));
+  // The Chinese deck has no skill tree, no mistake-review queue and no rusty
+  // skills, so the quest kinds that need them are simply not offered on a
+  // Chinese day. Quests that work in both subjects (play, combo, first try,
+  // extra) stay available. A list already chosen for today is not changed.
+  const mathOnly = S.subject !== 'chinese';
   return {
-    count: pickedCount(), review: prog.review.length, placed: !!prog.placed,
-    hasNew: states.includes('new'), hasLearning: states.includes('learning') || states.includes('new'),
+    count: pickedCount(), review: mathOnly ? prog.review.length : 0, placed: mathOnly && !!prog.placed,
+    hasNew: mathOnly && states.includes('new'), hasLearning: mathOnly && (states.includes('learning') || states.includes('new')),
     extraOk: store.load().history.slice(-5).some((h) => h.extraOk != null),
     avgCells: st.cells && st.problems ? st.cells / st.problems : 2,
-    rusty: rustyOf(prog),
+    rusty: mathOnly ? rustyOf(prog) : [],
     polishWeek: ((store.load().quests || {}).polishDays || []).filter((d) => growth.daysBetween(d, store.dayKey()) < 7).length,
     prog, now: Date.now(),
   };
@@ -222,18 +303,27 @@ const getModeLabel = () => ({
 // kind: 'level' | 'grade' | 'review' | 'practice' | 'drill'
 const CH_SEEN_KEY = 'dopa-chinese-seen';
 const CH_SEEN_MAX = 500;
+// The stored value is a list of ids. An edited or older save may hold numbers,
+// nulls or objects: only non-empty strings are kept, so the set can never
+// contain junk that breaks the deck filter or gets written back.
 function chineseSeen() {
-  try { return new Set(JSON.parse(localStorage.getItem(CH_SEEN_KEY) || '[]')); } catch { return new Set(); }
+  const raw = readLocal(CH_SEEN_KEY);
+  if (!raw) return new Set();
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch { return new Set(); }
+  if (!Array.isArray(parsed)) return new Set();
+  return new Set(parsed.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 200).slice(-CH_SEEN_MAX));
 }
 function markChineseSeen(problem) {
-  const id = ChineseDeck.idOf(problem);
-  if (!id) return;
   try {
+    const id = ChineseDeck.idOf(problem);
+    if (!id) return false;
     const arr = [...chineseSeen()];
     if (!arr.includes(id)) arr.push(id);
     while (arr.length > CH_SEEN_MAX) arr.shift();
-    localStorage.setItem(CH_SEEN_KEY, JSON.stringify(arr));
-  } catch {}
+    // A blocked or full storage must never interrupt answering.
+    return writeLocal(CH_SEEN_KEY, JSON.stringify(arr));
+  } catch { return false; }
 }
 function makeChineseDeck(kind, arg) {
   const seen = chineseSeen();
@@ -471,7 +561,7 @@ function startGame(kind = 'level', arg) {
   audio.startMusic();
   audio.jingle();
   showScreen('play');
-  S.startT = now();
+  S.startT = flowNow();
   setupProblem();
 }
 
@@ -509,7 +599,7 @@ async function setupProblem() {
   card.style.opacity = '1';
   card.style.transform = '';
   S.ready = true;
-  S.qStart = now(); S.qMisses = 0; S.qMs = 0;
+  S.qStart = flowNow(); S.qMisses = 0; S.qMs = 0;
   activate(0);
   if (p.capsule) {
     await capsuleIntro(p.capsule);
@@ -564,7 +654,7 @@ function press(key, btn = padButtons[key]) {
     addCombo();
     S.digitsDone += 1;
     const last = S.step >= p.steps.length;
-    if (last) { S.ready = false; S.qMs = now() - S.qStart; }
+    if (last) { S.ready = false; S.qMs = flowNow() - S.qStart; }
     S.shownWrong = null;
     cell.classList.remove('bad', 'active', 'has');
     cell.classList.add('ok', 'pending');
@@ -770,6 +860,23 @@ function noteProblem(p, firstTry) {
   }
   store.save();
 }
+// Chinese answers feed the shared lifetime statistics and the daily quests,
+// but never the math mistake queue, the skill tree, the review list, the
+// polished skills or the time capsule. One Chinese question is one answer
+// cell (its single option), so `cells` is steps.length like the math path.
+function noteChineseProblem(p, firstTry) {
+  const extra = S.mode === 'extra';
+  const cells = Math.max(1, (p && p.steps && p.steps.length) || 1);
+  const misses = S.qMisses || 0;
+  try {
+    questNote({ type: 'solve', firstTry, review: false, extra, skill: null, skillState: null, subject: 'chinese' });
+  } catch (err) { console.error('Quest bookkeeping failed:', err); }
+  if (!recording()) return;
+  try {
+    growth.noteSolve(stats(), { cells, firstTry, misses, review: false, extra, extraSolved: S.extra.solved + (extra ? 1 : 0), combo: S.comboPeak || 0 });
+    store.save();
+  } catch (err) { console.error('Statistics save failed:', err); }
+}
 const stripProblem = (p) => JSON.parse(JSON.stringify(p));
 
 function announceUnlock(id) {
@@ -813,9 +920,11 @@ async function clearProblem() {
     catch (err) { console.error('Reach effect failed:', err); }
   }
   const extra = S.mode === 'extra';
-  // Chinese questions are not part of the math mistake queue / skill progress.
-  if (S.subject === 'chinese') markChineseSeen(S.problem);
-  else noteProblem(S.problem, !S.wrongInQ);
+  // Chinese questions are not part of the math mistake queue / skill progress,
+  // but they still feed the shared statistics and the daily quests.
+  if (S.subject === 'chinese') { markChineseSeen(S.problem); noteChineseProblem(S.problem, !S.wrongInQ); }
+  // Bookkeeping can fail (blocked storage, odd save): it must not stop the flow.
+  else { try { noteProblem(S.problem, !S.wrongInQ); } catch (err) { console.error('Problem bookkeeping failed:', err); } }
   let gained = 0;
   if (extra) { gained = extraPoints(S.extra.solved); S.extra.solved += 1; S.extra.score += gained; } else { S.solved += 1; if (!S.wrongInQ) S.firstTry += 1; }
   updateTally();
@@ -842,10 +951,16 @@ async function clearProblem() {
   } catch (err) { console.error('Question celebration failed:', err); }
   if (lastBasic) {
     if (capsuleShown) await wait(1600);
+    // A dialog opened meanwhile must not be answered over, and the finale runs
+    // once the flow is free again (the result screen is guarded in finale()).
+    await waitFlowFree();
     if (S.screen === 'play' && run === S.run && S.problem === problem) await finale();
     return;
   }
   await wait((extra ? 520 : lerp(600, 1150, clamp(E))) + (wasReach ? 250 : 0) + (capsuleShown ? 1900 : 0));
+  // The dialog freezes the clocks but not setTimeout: never swap the question
+  // underneath an open dialog (it used to leave a negative question time).
+  await waitFlowFree();
   if (S.screen !== 'play' || run !== S.run || S.problem !== problem || (extra && S.extra.over)) return;
   if (!extra) S.qi += 1;
   await setupProblem();
@@ -1178,18 +1293,42 @@ function placeCrowd(m, i) {
   void i;
 }
 
+// Close a run: the celebration is best-effort, the result screen is not.
+// `run` must still be the current run and the play screen must still be up,
+// and each run closes at most once, so a stale callback cannot resurrect it.
+function closeRun(kind, run) {
+  if (run !== S.run || S.screen !== 'play') return false;
+  if (kind === 'result') {
+    if (S.resultRun === run) return false;
+    S.resultRun = run;
+    showResult();
+    return true;
+  }
+  if (S.finalRun === run) return false;
+  S.finalRun = run;
+  showFinal();
+  return true;
+}
+
 async function finale() {
   const run = S.run;
   S.ready = false;
-  S.endT = now();
+  S.endT = flowNow();
   const W = innerWidth; const H = innerHeight;
-  audio.finale();
+  // Sound and the finale animation are decoration: a broken audio engine or
+  // an SVG/FX failure must not leave the child on a frozen play screen.
+  try { audio.finale(); } catch (err) { console.error('Finale sound failed:', err); }
   await wait(120);
   const style = ul.variant(S.look && S.look.finale);
-  if (!S.reduced) await (FINALES[style] || FINALES.classic)(W, H);
-  else await wait(800);
+  if (!S.reduced) {
+    try { await (FINALES[style] || FINALES.classic)(W, H); }
+    catch (err) { console.error('Finale effect failed:', err); }
+  } else await wait(800);
+  // A dialog opened during the finale still owns the screen: the result waits
+  // for it (the flow clock is frozen, so nothing is charged to the run).
+  await waitFlowFree();
   // The player (or a demo interruption) may have left the game meanwhile.
-  if (run === S.run) showResult();
+  closeRun('result', run);
 }
 
 // Finale variants (id041, id044): each ends with the 100点 stamp.
@@ -1315,10 +1454,20 @@ function showResult() {
   $('#r-dopa').textContent = fmtDopa(S.dopa.L);
   const review = S.plan.mode === 'review';
   const ok = rate >= 0.8 && !review;
-  if (S.plan.placement && !S.demo) { progress().placed = true; store.save(); }
-  S.record = S.demo ? null : store.addRecord({ mode: S.plan.mode, grade: S.plan.grade, skill: S.plan.skill, count: S.N, score: BASIC_SCORE, ok: S.solved, ng: S.misses, firstRate: rate, timeMs: Math.round(t), dopaL: S.dopa.L });
-  if (recording()) { growth.notePlay(stats(), { mode: S.plan.mode, day: store.dayKey(), timeMs: Math.round(t), dopaL: S.dopa.L, firstRate: rate }); store.save(); }
-  questNote({ type: 'play', mode: S.plan.mode });
+  // Saving and scoring are reported when they fail (never swallowed silently),
+  // but a failed write must not blank the result screen.
+  try {
+    if (S.plan.placement && !S.demo) { progress().placed = true; store.save(); }
+    S.record = S.demo ? null : store.addRecord({ mode: S.plan.mode, grade: S.plan.grade, skill: S.plan.skill, count: S.N, score: BASIC_SCORE, ok: S.solved, ng: S.misses, firstRate: rate, timeMs: Math.round(t), dopaL: S.dopa.L });
+  } catch (err) { S.record = null; console.error('Result save failed:', err); }
+  if (recording()) {
+    try {
+      // grade / weekday are what the grade-play and Sunday trophies count.
+      growth.notePlay(stats(), { mode: S.plan.mode, grade: S.plan.grade, day: store.dayKey(), timeMs: Math.round(t), dopaL: S.dopa.L, firstRate: rate, weekday: new Date().getDay() });
+      store.save();
+    } catch (err) { console.error('Growth save failed:', err); }
+  }
+  try { questNote({ type: 'play', mode: S.plan.mode }); } catch (err) { console.error('Quest save failed:', err); }
   const modeText = modeName(S.plan);
   $('#result-title').textContent = review ? i18n.t('reviewResultTitle') : i18n.t('modeResultTitle', { mode: modeText });
   const un = $('#r-unlock');
@@ -1363,7 +1512,7 @@ function startExtra() {
   updateTally();
   audio.play('musicGain', audio.now(), { v: 0.8, ramp: 0.2 });
   showScreen('play');
-  S.extra.end = now() + EXTRA_MS + 900;
+  S.extra.end = flowNow() + EXTRA_MS + 900;
   audio.gong();
   cutin('EXTRA', 1);
   S.flash = 0.8;
@@ -1371,15 +1520,19 @@ function startExtra() {
 }
 
 async function endExtra() {
+  if (S.extra.finishing) return;
+  S.extra.finishing = true;
   const run = S.run;
   S.extra.over = true;
   S.ready = false;
-  if (S.reach) endReach();
-  audio.gong();
-  bigStamp(i18n.getLanguage() === 'zh' ? '时间到' : (i18n.getLanguage() === 'en' ? 'Time Up!' : '終了'));
+  if (S.reach) { try { endReach(); } catch (err) { console.error('Reach effect failed:', err); } }
+  try { audio.gong(); } catch (err) { console.error('Extra sound failed:', err); }
+  try { bigStamp(i18n.getLanguage() === 'zh' ? '时间到' : (i18n.getLanguage() === 'en' ? 'Time Up!' : '終了')); }
+  catch (err) { console.error('Extra stamp failed:', err); }
   S.flash = 0.6;
   await wait(1700);
-  if (run === S.run) showFinal();
+  await waitFlowFree();
+  closeRun('final', run);
 }
 
 function showFinal() {
@@ -1722,11 +1875,12 @@ onFrame((dt, t) => {
     if (u !== d.unit) { if (u) unitSlam(u, d.shown); d.unit = u; }
   }
 
-  // The confirmation dialog pauses the clocks (see closeConfirm).
+  // The confirmation dialog and a hidden page pause the clocks (see holdFlow).
+  const ft = flowNow();
   if (S.screen === 'play' && !S.confirm) {
     let txt;
     if (S.mode === 'extra') {
-      const left = Math.max(0, S.extra.end - t);
+      const left = Math.max(0, S.extra.end - ft);
       txt = fmtTime(left + 999);
       $('.clock').classList.toggle('hurry', left < 10000);
       if (left < 5500 && left > 0) {
@@ -1735,7 +1889,7 @@ onFrame((dt, t) => {
       }
       if (left <= 0 && !S.extra.over) endExtra();
     } else {
-      const el = (S.endT || t) - S.startT;
+      const el = (S.endT || ft) - S.startT;
       txt = fmtTime(el);
       $('.clock').classList.toggle('over', el > S.targetMs);
       if (el > S.targetMs) $('#clock-label').textContent = i18n.t('targetOver');
@@ -2008,8 +2162,7 @@ function closeSkillInfo() {
   S.skillInfo = null;
   $('#skill-info').hidden = true;
   requestAnimationFrame(layoutActors);
-  const el = $(`.node[data-id="${id}"]`);
-  if (el) el.focus({ preventScroll: true });
+  restoreFocus($(`.node[data-id="${id}"]`));
 }
 
 // ---------------------------------------------------------------- erase (relock) a skill
@@ -2042,7 +2195,9 @@ function setConfirmFace(urgent) {
 }
 function openConfirm({ title, msg, list = '', yes, no, danger = true, urgent = false, onYes, focusBack = null }) {
   audio.unlock();
-  S.confirm = { onYes, focusBack, urgent, pausedAt: now() };
+  S.confirm = { onYes, focusBack, urgent };
+  // The play clocks stand still while the dialog is open (see flowNow).
+  holdFlow('confirm');
   $('#confirm-title').textContent = title;
   $('#confirm-msg').innerHTML = msg;
   $('#confirm-list').innerHTML = list;
@@ -2066,18 +2221,15 @@ function closeConfirm() {
   if (!c) return;
   S.confirm = null;
   $('#confirm').hidden = true;
-  // Time spent in the dialog does not count against the clocks.
-  const paused = now() - c.pausedAt;
-  if (S.screen === 'play') {
-    if (S.mode === 'extra' && !S.extra.over) S.extra.end += paused;
-    else if (!S.endT) S.startT += paused;
-    S.comboEnd += paused;
-    S.qStart += paused;
-  }
+  // Time spent in the dialog does not count against the clocks: releasing the
+  // pause moves the flow clock forward, so no clock has to be shifted by hand
+  // (the old blind `qStart += paused` could push a question's start into the
+  // future and give it a negative time).
+  releaseFlow('confirm');
   hero.resetFace();
   hero.shake = 0;
   requestAnimationFrame(layoutActors);
-  if (c.focusBack) c.focusBack.focus({ preventScroll: true });
+  if (c.focusBack) restoreFocus(c.focusBack);
 }
 function confirmYes() {
   const c = S.confirm;
@@ -2130,8 +2282,7 @@ function doRelock(id) {
     setTimeout(() => { el.classList.add('erased'); const c = centerOf(el); fx.puff(c.x, c.y, 8); }, 40 * i);
   });
   if (!S.reduced) { hero.setFace('wide', 'o'); setTimeout(() => hero.resetFace(), 700); }
-  const el = $(`.node[data-id="${id}"]`);
-  if (el) el.focus({ preventScroll: true });
+  restoreFocus($(`.node[data-id="${id}"]`));
 }
 
 // Escape anywhere but the title asks whether to go back to it.
@@ -2809,7 +2960,7 @@ function closeSettings() {
   S.settingsOpen = false;
   audio.play('blip', audio.now(), { m: 72, v: 0.08 });
   requestAnimationFrame(layoutActors);
-  $('#open-settings').focus({ preventScroll: true });
+  restoreFocus($('#open-settings'));
   // Trophies held back while the panel was open.
   if (S.screen === 'title' && !S.demo) titleTrophies();
 }
@@ -2967,7 +3118,8 @@ for (const [key, b] of Object.entries(padButtons)) {
 $('#sub-math')?.addEventListener('click', () => {
   if (S.subject === 'math') return;
   S.subject = 'math';
-  localStorage.setItem('dopa-subject', 'math');
+  // A blocked storage only loses the memory of the choice, never the switch.
+  writeLocal('dopa-subject', 'math');
   refreshTitle();
   audio.unlock();
   audio.play('blip', audio.now(), { m: 72, v: 0.12 });
@@ -2975,7 +3127,7 @@ $('#sub-math')?.addEventListener('click', () => {
 $('#sub-chinese')?.addEventListener('click', () => {
   if (S.subject === 'chinese') return;
   S.subject = 'chinese';
-  localStorage.setItem('dopa-subject', 'chinese');
+  writeLocal('dopa-subject', 'chinese');
   refreshTitle();
   audio.unlock();
   audio.play('blip', audio.now(), { m: 84, v: 0.12 });
@@ -3145,6 +3297,24 @@ $$('#lang-pick button').forEach((b) => b.addEventListener('click', () => {
   audio.play('blip', audio.now(), { m: 80, v: 0.1 });
   updateI18nDOM();
 }));
+
+// A hidden page must not burn the extra countdown or a question's time. The
+// same pause model as the confirmation dialog is used, so the two can overlap.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) holdFlow('hidden'); else releaseFlow('hidden');
+  });
+  if (document.hidden) holdFlow('hidden');
+}
+
+// A failed save is reported once, without blocking play.
+store.setSaveErrorHandler(() => {
+  if (S.saveWarned) return;
+  S.saveWarned = true;
+  const isZh = i18n.getLanguage() === 'zh';
+  const isEn = i18n.getLanguage() === 'en';
+  toast(isZh ? '暂时无法保存记录' : (isEn ? 'Could not save your records' : 'きろくを ほぞんできなかったよ'));
+});
 
 const saved = store.settings();
 const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -99,5 +99,6 @@ test('generated bank covers every grade for pinyin and idiom', () => {
 
 test('total bank count reflects handwritten + generated', () => {
   assert.equal(CHINESE_QUESTION_COUNT, RAW_QUESTION_BANK.length);
-  assert.ok(CHINESE_QUESTION_COUNT >= 700, `bank should be 700+, got ${CHINESE_QUESTION_COUNT}`);
+  // No hardcoded total: data corrections may remove ambiguous items.
+  assert.ok(CHINESE_QUESTION_COUNT >= 600, `bank should be 600+, got ${CHINESE_QUESTION_COUNT}`);
 });

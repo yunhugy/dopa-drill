@@ -208,14 +208,57 @@ const FALLBACK = [
 ];
 
 export class Backdrop {
-  constructor(canvas, fallback) {
+  constructor(canvas, fallback, { reduced = null } = {}) {
     this.canvas = canvas;
     this.fallback = fallback;
     this.state = { E: 0, kick: 0, flash: 0, reach: 0, hue: 0, cx: 0, cy: 0, theme: 0 };
     this.gl = null;
-    try { this.init(); } catch (e) { console.warn('webgl off', e); this.gl = null; }
-    if (!this.gl) { canvas.style.display = 'none'; fallback.style.display = 'block'; }
+    // null = follow the DOM (.reduced on <body>) and the OS preference.
+    this.reduced = typeof reduced === 'boolean' ? reduced : null;
+    this.lostCount = 0; this.restoredCount = 0; this.initFailures = 0;
+    this._shown = false;
+    this._reducedT = null;
+    this._reducedHue = null;
+    this._drawn = null;
+    this.bindContextEvents();
+    try { this.init(); } catch (e) { console.warn('webgl off', e); this.gl = null; this.initFailures += 1; }
+    this.syncSurface();
   }
+
+  // Exactly one lost/restored pair for the life of the canvas. init() is
+  // re-entrant (it runs again after a restore), so binding inside init() would
+  // stack a new pair of handlers on every context loss.
+  bindContextEvents() {
+    if (this._bound) return;
+    this._bound = true;
+    const c = this.canvas;
+    if (!c || !c.addEventListener) return;
+    c.addEventListener('webglcontextlost', (e) => {
+      // preventDefault() is what asks the browser to fire 'webglcontextrestored'.
+      if (e && e.preventDefault) e.preventDefault();
+      this.gl = null; this.lostCount += 1; this._shown = false; this._drawn = null;
+      this.syncSurface(); // hand the screen to the CSS fallback: never a blank page
+    });
+    c.addEventListener('webglcontextrestored', () => {
+      this.restoredCount += 1;
+      this.gl = null;
+      try { this.init(); } catch (e) { console.warn('webgl restore failed', e); this.initFailures += 1; this.gl = null; }
+      this._shown = false; this._drawn = null;
+      // Still no GL (restore refused or shader rebuild failed) -> CSS fallback stays.
+      this.syncSurface();
+    });
+  }
+
+  // Keep the canvas and the CSS fallback mutually exclusive in both directions.
+  syncSurface() {
+    const ok = !!this.gl;
+    if (this.canvas && this.canvas.style) this.canvas.style.display = ok ? '' : 'none';
+    if (this.fallback && this.fallback.style) {
+      this.fallback.style.display = ok ? 'none' : 'block';
+      if (!ok) this.fallback.style.filter = 'none';
+    }
+  }
+
   init() {
     const gl = this.canvas.getContext('webgl', { antialias: false, premultipliedAlpha: true, alpha: true, powerPreference: 'high-performance' });
     if (!gl) return;
@@ -234,9 +277,10 @@ export class Backdrop {
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
     for (const n of ['uRes', 'uCenter', 'uTime', 'uE', 'uKick', 'uFlash', 'uReach', 'uHue', 'uTheme']) this.u[n] = gl.getUniformLocation(prog, n);
+    // Losing the context again is handled by the listener bound in the constructor.
     this.gl = gl;
-    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gl = null; this.canvas.style.display = 'none'; this.fallback.style.display = 'block'; });
   }
+
   resize() {
     const dpr = Math.min(1.25, window.devicePixelRatio || 1);
     const w = Math.round(innerWidth * dpr); const h = Math.round(innerHeight * dpr);
@@ -248,9 +292,56 @@ export class Backdrop {
     const i = Math.max(0, THEMES.indexOf(name));
     this.state.theme = i;
     this.fallback.style.background = FALLBACK[i];
+    this._drawn = null;
   }
+
+  // ---- reduced motion -------------------------------------------------------
+  // An explicit flag wins; otherwise the backdrop follows the same switch the
+  // rest of the UI uses (body.reduced) and the OS preference. No main.js wiring
+  // is needed, but setReduced() is available if the caller wants to be explicit.
+  osReduce() {
+    try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+  }
+  reducedNow() {
+    if (typeof this.reduced === 'boolean') return this.reduced;
+    const body = typeof document !== 'undefined' && document.body;
+    if (body && body.classList && body.classList.contains('reduced')) return true;
+    return this.osReduce();
+  }
+  setReduced(on) { this.reduced = !!on; this._reducedT = null; this._reducedHue = null; this._drawn = null; }
+  clearReducedOverride() { this.reduced = null; this._reducedT = null; this._reducedHue = null; this._drawn = null; }
+
   render(t) {
-    const s = this.state;
+    let s = this.state;
+    const reduced = this.reducedNow();
+    if (reduced) {
+      // Freeze the clock, the hue and the beat pulses. main.js keeps writing E, hue
+      // and the centre every frame, so those inputs are bucketed: only a discrete
+      // change (a 0.2 step of E, a reach entering/leaving, a 32px centre move, a new
+      // theme) may repaint. Rounding the centre instead of pinning it to the middle
+      // avoids a jump on the first reduced frame and keeps the burst where the actor
+      // actually is.
+      if (this._reducedT === null) this._reducedT = t;
+      if (this._reducedHue === null) this._reducedHue = s.hue;
+      t = this._reducedT;
+      s = {
+        ...s,
+        E: Math.round(s.E * 5) / 5,
+        reach: s.reach > 0.5 ? 1 : 0,
+        hue: this._reducedHue,
+        kick: 0,
+        flash: 0,
+        cx: Math.round(s.cx / 32) * 32,
+        cy: Math.round(s.cy / 32) * 32,
+      };
+      const sig = [s.E, s.reach, s.hue, s.theme, s.cx, s.cy, this.gl ? 1 : 0, innerWidth, innerHeight].join(',');
+      if (this._drawn === sig) return;
+      this._drawn = sig;
+    } else {
+      this._reducedT = null;
+      this._reducedHue = null;
+      this._drawn = null;
+    }
     // Match the shader's exact zero-alpha boundary (fallback starts at .12).
     // Clear the last visible frame once, then leave the transparent layer idle.
     const visible = this.gl ? (s.E > 0.1 || s.reach > 0 || s.flash > 0) : (s.E > 0.12 || s.reach > 0);
@@ -271,8 +362,14 @@ export class Backdrop {
     if (!this.gl) {
       const f = this.fallback;
       f.style.opacity = String(Math.min(1, Math.max(s.reach * 0.8, (s.E - 0.12) * 2)));
-      f.style.transform = `rotate(${(t / 1000) * (8 + 40 * s.E)}deg) scale(${1 + s.kick * 0.04})`;
-      f.style.filter = s.E > 0.6 ? `hue-rotate(${(t / 20) % 360}deg)` : 'none';
+      if (reduced) {
+        // Static colours only: no spin, no hue cycling, no pulse scaling.
+        f.style.transform = 'none';
+        f.style.filter = 'none';
+      } else {
+        f.style.transform = `rotate(${(t / 1000) * (8 + 40 * s.E)}deg) scale(${1 + s.kick * 0.04})`;
+        f.style.filter = s.E > 0.6 ? `hue-rotate(${(t / 20) % 360}deg)` : 'none';
+      }
       return;
     }
     this.resize();

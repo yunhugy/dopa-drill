@@ -119,6 +119,17 @@ export const G = {
   footPivot: { x: 18, y: -6 },
 };
 
+// Whole-image lean. The painted art owns the feet, so a lean has to pivot on the
+// ground (unit origin, y = 0): pivoting on the neck (y = -60) swings the feet up
+// off the floor (14 deg lifts them ~5.5 units, 22 deg ~7). The raw spring peaks
+// are large (kick 200/500/700, twirl target 14), so they are attenuated and
+// capped: the picture never leans more than a few degrees.
+export const TILT = { gain: 0.45, max: 4 };
+const tiltDeg = (raw) => {
+  const v = raw * TILT.gain;
+  return Math.max(-TILT.max, Math.min(TILT.max, v));
+};
+
 // Outline width in unit space: thin like the drawing, with a pixel floor.
 const lineFor = (S) => clamp(1.7 / S, 1.4, 3.2);
 
@@ -183,9 +194,13 @@ export class Dopakichi {
     // Limbs are painted into the art; these nodes stay for the rig's bookkeeping
     // but are never shown, so no second outline can appear at a shoulder or foot.
     this.feet = [-1, 1].map((s) => { const g = el('g', {}, this.bodyG); g.style.display = 'none'; return g; });
-    this.bodyArt = el('g', {}, this.bodyG);
+    // The painted apple IS the head: the art, the face and the headwear share one
+    // tilt group, otherwise tilting the head slides the face off the skin while the
+    // body image stays put.
+    this.headTiltG = el('g', {}, this.bodyG);
+    this.bodyArt = el('g', {}, this.headTiltG);
     this.bodyArt.innerHTML = artSVG(p, this.paletteName || 'apple', true);
-    this.headG = el('g', {}, this.bodyG);
+    this.headG = el('g', {}, this.headTiltG);
     this.sproutG = el('g', {}, this.headG);
     this.sproutG.innerHTML = sproutSVG();
     el('g', {}, this.headG).innerHTML = headSVG();
@@ -306,7 +321,11 @@ export class Dopakichi {
     const gy = this.ground ?? this.y;
     const hk = clamp(1 - (gy - by) / 400, 0.2, 1);
     this.shadow.setAttribute('transform', `translate(${bx} ${gy + 2}) scale(${S * hk * sx} ${S * hk})`);
-    this.headG.setAttribute('transform', `rotate(${this.tilt.value} 0 ${G.neckY})`);
+    // One tilt for art + face + hats (see headTiltG), around the ground pivot so the
+    // painted feet stay planted; headG itself stays untransformed (no double tilt).
+    const lean = tiltDeg(this.tilt.value);
+    this.headTiltG.setAttribute('transform', `rotate(${Math.round(lean * 1000) / 1000} 0 0)`);
+    this.headG.setAttribute('transform', '');
     this.sproutG.setAttribute('transform', `rotate(${this.earL.value} 0 ${G.sproutY})`);
     const lx = this.look.x * 1.6; const ly = this.look.y * 1.4;
     this.eyeGs.forEach((g, i) => {
@@ -446,6 +465,11 @@ export class Dopakichi {
     return true;
   }
 
+  // KNOWN LIMITATION (one-piece art): the arms are painted into the webp, so the
+  // vector arms/hands are display:none and this only moves invisible hand anchors.
+  // What the player sees is the whole-image motion (the squash kick below, the hop
+  // in clapjump) — there is no separate clapping-hands animation any more, and
+  // restoring one would need new artwork, not new coordinates.
   async clap(times = 3, audio) {
     const ok = this.begin();
     const tk = this.token;
@@ -653,6 +677,39 @@ export function dopakichiSprite(palette = 'apple', size = 128) {
   return img;
 }
 
+// Bounds of a costume's head markup, in rig units (before the costume's dy).
+// Thumbnail viewBoxes are derived from these instead of a hard-coded list, so a new
+// hat can never be cropped by accident — vertically or horizontally (the
+// hachimaki's tail reaches x=82, past the old 80 unit right edge).
+function costumeBounds(c) {
+  const head = c.head || '';
+  let top = null; let left = null; let right = null;
+  const y = (v) => { if (Number.isFinite(v) && (top === null || v < top)) top = v; };
+  const x = (v) => {
+    if (!Number.isFinite(v)) return;
+    if (left === null || v < left) left = v;
+    if (right === null || v > right) right = v;
+  };
+  for (const m of head.matchAll(/<circle[^>]*?\bcx="(-?[\d.]+)"[^>]*?\bcy="(-?[\d.]+)"[^>]*?\br="([\d.]+)"/g)) {
+    const [cx, cy, r] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    x(cx - r); x(cx + r); y(cy - r); y(cy + r);
+  }
+  for (const m of head.matchAll(/<rect[^>]*?\bx="(-?[\d.]+)"[^>]*?\by="(-?[\d.]+)"[^>]*?\bwidth="([\d.]+)"[^>]*?\bheight="([\d.]+)"/g)) {
+    const [rx, ry, rw, rh] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    x(rx); x(rx + rw); y(ry); y(ry + rh);
+  }
+  for (const m of head.matchAll(/\bd="([^"]+)"/g)) {
+    // All costume paths use absolute commands, so each coordinate pair is x,y.
+    for (const seg of m[1].matchAll(/[MLCQ][^MLCQZ]*/g)) {
+      const nums = (seg[0].slice(1).match(/-?[\d.]+/g) || []).map(Number);
+      for (let i = 0; i + 1 < nums.length; i += 2) { x(nums[i]); y(nums[i + 1]); }
+    }
+  }
+  if (top === null) return null;
+  const dy = c.dy || 0;
+  return { top: top + dy, left, right };
+}
+
 // Static SVG markup of Pingping with a colour and costume (collection thumbnails).
 // Same painted art as the live rig, so a thumbnail can never drift from the hero.
 export function dopakichiSVG(palette = 'apple', costume = null) {
@@ -660,12 +717,18 @@ export function dopakichiSVG(palette = 'apple', costume = null) {
   const c = (costume && COSTUMES[costume]) || {};
   const { eye, cheek } = G;
   const rb = palette === 'rainbow' ? '<defs><linearGradient id="dk-rainbow" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#ff97bf"/><stop offset=".33" stop-color="#ffd452"/><stop offset=".66" stop-color="#5eddb8"/><stop offset="1" stop-color="#8fb4ff"/></linearGradient></defs>' : '';
-  const viewBox = costume === 'wizard' ? '-76 -224 152 232' : costume === 'crown' ? '-76 -190 152 198' : '-88 -170 168 180';
+  // Cover the painted frame and give every hat its measured headroom/width. Only the
+  // costume that needs it grows the box: the other seven keep their exact framing.
+  const b = costumeBounds(c);
+  const left = Math.min(-88, ART.box.x - 4, b && b.left !== null ? Math.round(b.left) - 6 : -88);
+  const right = Math.max(80, ART.box.x + ART.box.w + 4, b && b.right !== null ? Math.round(b.right) + 6 : 80);
+  const top = Math.min(-170, b ? Math.round(b.top) - 6 : -170);
+  const viewBox = `${left} ${top} ${right - left} ${10 - top}`;
   return `<svg xmlns="${NS}" viewBox="${viewBox}" aria-hidden="true">${rb}<style>svg{--dkw:3.4}${STYLE}</style>
   ${c.back || ''}${artSVG(p, palette, true)}
   ${[-1, 1].map((s) => `<ellipse cx="${s < 0 ? cheek.lx : cheek.rx}" cy="${cheek.y}" rx="${cheek.rx0}" ry="${cheek.ry}" fill="${p.cheek}"/><g transform="translate(${s < 0 ? eye.lx : eye.rx} ${s < 0 ? eye.ly : eye.ry})">${EYE.open()}</g>`).join('')}
   <g transform="translate(${G.mouthX} ${G.mouthY})">${MOUTH.smile}</g>
-  ${c.face || ''}<g transform="translate(0 ${(c.dy || 0) + 13})">${c.head || ''}</g></svg>`;
+  ${c.face || ''}<g transform="translate(0 ${c.dy || 0})">${c.head || ''}</g></svg>`;
 }
 
 export function startActors(list, getCtx) {

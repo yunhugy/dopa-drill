@@ -130,7 +130,7 @@ const HANDWRITTEN_QUESTION_BANK = [
   { grade: 2, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '非常', suffix: '', options: ['非常', '飞常', '非长', '绯常'], explanation: '“非常”的“非”表示不、不是。' },
   { grade: 2, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '看见', suffix: '', options: ['看见', '看件', '看建', '看健'], explanation: '“看见”的“见”表示看到。' },
   { grade: 2, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '应该', suffix: '', options: ['应该', '因该', '音该', '应刻'], explanation: '“应该”的“应”不要误写为“因、音”。' },
-  { grade: 2, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '公园', suffix: '', options: ['公园', '公圆', '公元', '公员'], explanation: '“公园”是供人游览休息的园林，用“园”。' },
+  { grade: 2, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '公园', suffix: '', options: ['公园', '公圆', '工元', '公员'], explanation: '“公园”是供人游览休息的园林，用“园”。' },
   { grade: 2, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '辛苦', suffix: '', options: ['辛苦', '心苦', '新苦', '欣苦'], explanation: '“辛苦”的“辛”表示劳苦，不要写成“心”。' },
   { grade: 2, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '玩具', suffix: '', options: ['玩具', '完具', '顽具', '玩俱'], explanation: '“玩具”的“玩”是王字旁，指供玩耍的东西。' },
 
@@ -179,8 +179,8 @@ const HANDWRITTEN_QUESTION_BANK = [
   { grade: 3, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '心旷神怡', suffix: '', options: ['心旷神怡', '心旷神宜', '心矿神怡', '心旷神移'], explanation: '心旷神怡：“旷”是开阔，“怡”是愉快。' },
   { grade: 3, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '兴高采烈', suffix: '', options: ['兴高采烈', '兴高彩烈', '兴高踩烈', '兴高才烈'], explanation: '兴高采烈：“采”指神采、精神，不是“彩色”的“彩”。' },
   { grade: 3, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '目不转睛', suffix: '', options: ['目不转睛', '目不转晴', '目不转精', '目不转清'], explanation: '目不转睛：“睛”指眼珠，不要写成“晴天”的“晴”。' },
-  { grade: 3, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '锲而不舍', suffix: '', options: ['锲而不舍', '契而不舍', '锲而不捨', '契而不捨'], explanation: '锲而不舍：“锲”是雕刻的意思。' },
-  { grade: 3, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '莫名其妙', suffix: '', options: ['莫名其妙', '莫明其妙', '莫铭其妙', '莫明奇妙'], explanation: '莫名其妙：“名”是说出、表达的意思。' },
+  { grade: 3, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '锲而不舍', suffix: '', options: ['锲而不舍', '契而不舍', '挈而不舍', '锲尔不舍'], explanation: '锲而不舍：“锲”是雕刻的意思。' },
+  { grade: 3, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '莫名其妙', suffix: '', options: ['莫名其妙', '莫鸣其妙', '莫铭其妙', '莫明奇妙'], explanation: '莫名其妙：“名”是说出、表达的意思。' },
   { grade: 3, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '振聋发聩', suffix: '', options: ['振聋发聩', '震聋发聩', '振聋发溃', '震聋发溃'], explanation: '振聋发聩：“聩”是耳聋，比喻用语言文字唤醒糊涂的人。' },
 
   // -- Poem
@@ -276,7 +276,7 @@ const HANDWRITTEN_QUESTION_BANK = [
   { grade: 5, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '迫不得已', suffix: '', options: ['迫不得已', '迫不待已', '破不得已', '迫不得以'], explanation: '迫不得已：被逼得没有办法，不得不这样。' },
   { grade: 5, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '一如既往', suffix: '', options: ['一如既往', '一如即往', '一如继往', '一如概往'], explanation: '一如既往：“既往”指过去。' },
   { grade: 5, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '呕心沥血', suffix: '', options: ['呕心沥血', '沤心沥血', '呕心历血', '欧心沥血'], explanation: '呕心沥血：“呕”是吐，“沥”是滴，形容费尽心思。' },
-  { grade: 5, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '融会贯通', suffix: '', options: ['融会贯通', '融汇贯通', '溶会贯通', '融会惯通'], explanation: '融会贯通：“会”是领会、理解，不是“汇合”的“汇”。' },
+  { grade: 5, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '融会贯通', suffix: '', options: ['融会贯通', '容会贯通', '溶会贯通', '融会惯通'], explanation: '融会贯通：“会”是领会、理解，不是“汇合”的“汇”。' },
   { grade: 5, type: 'typo', prefix: '下面哪一组词语【书写正确】？', missing: '络绎不绝', suffix: '', options: ['络绎不绝', '络驿不绝', '落绎不绝', '络择不绝'], explanation: '络绎不绝：形容行人车马来来往往，接连不断。' },
   { grade: 5, type: 'typo', prefix: '选出字形【全部正确】的一项：', missing: '不胫而走', suffix: '', options: ['不胫而走', '不径而走', '不经而走', '不敬而走'], explanation: '不胫而走：“胫”是小腿，没有腿却能跑，形容传播迅速。' },
   { grade: 5, type: 'typo', prefix: '下列词语【没有错别字】的一项是：', missing: '集思广益', suffix: '', options: ['集思广益', '集思广议', '积思广益', '集思广意'], explanation: '集思广益：集中众人的智慧，广泛吸取有益意见。' },
@@ -289,7 +289,8 @@ const HANDWRITTEN_QUESTION_BANK = [
   { grade: 5, type: 'poem', prefix: '人生自古谁无死，留取丹心照', missing: '汗青', suffix: '。', options: ['汗青', '史册', '青史', '乾坤'], explanation: '宋·文天祥《过零丁洋》' },
   { grade: 5, type: 'poem', prefix: '苟利国家生死以，岂因祸福避', missing: '趋之', suffix: '。', options: ['趋之', '趋避', '趋赴', '避之'], explanation: '清·林则徐《赴戍登程口占示家人》' },
   { grade: 5, type: 'poem', prefix: '先天下之忧而忧，后天下之乐而', missing: '乐', suffix: '。', options: ['乐', '悦', '欢', '喜'], explanation: '宋·范仲淹《岳阳楼记》' },
-  { grade: 5, type: 'poem', prefix: '不要人夸好颜色，只留清气满', missing: '乾坤', suffix: '。', options: ['乾坤', '天地', '人间', '江山'], explanation: '元·王冕《墨梅》' },
+  // 《墨梅》原文按现行教材通行版：“不要人夸颜色好，只留清气满乾坤。”（元·王冕）
+  { grade: 5, type: 'poem', prefix: '不要人夸颜色好，只留清气满', missing: '乾坤', suffix: '。', options: ['乾坤', '天地', '人间', '江山'], explanation: '元·王冕《墨梅》' },
   { grade: 5, type: 'poem', prefix: '千磨万击还坚劲，任尔东西南北', missing: '风', suffix: '。', options: ['风', '封', '峰', '丰'], explanation: '清·郑燮《竹石》' },
   { grade: 5, type: 'poem', prefix: '粉骨碎身浑不怕，要留清白在人', missing: '间', suffix: '。', options: ['间', '坚', '肩', '简'], explanation: '明·于谦《石灰吟》' },
 

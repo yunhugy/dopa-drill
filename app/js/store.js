@@ -18,6 +18,85 @@ function backend() {
 }
 
 let cache = null;
+// A save written by a newer build is read as "no data" and never overwritten:
+// downgrading must not destroy progress this build cannot understand.
+let foreign = false;
+
+// ---------------------------------------------------------------- shape guards
+// A save can be edited, half-written or produced by an older build. Every
+// field the app reads is checked once here so a bad value can never reach
+// monthSummary / statsFromHistory / the quest board and throw on boot.
+// Nothing is written back: the raw string stays untouched, so a future
+// migration can still read it.
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const COUNT_OK = [6, 10, 14];
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Calendar keys must also be real dates: bestStreak turns them into Dates.
+function isDayKey(v) {
+  if (typeof v !== 'string' || !DAY_RE.test(v)) return false;
+  const m = Number(v.slice(5, 7)); const d = Number(v.slice(8, 10));
+  return m >= 1 && m <= 12 && d >= 1 && d <= 31;
+}
+// Fields other modules add up or compare numerically.
+const HISTORY_NUMS = ['score', 'ok', 'ng', 'count', 'timeMs', 'dopaL', 'firstRate', 'extraOk', 'extraNg'];
+const STATS_NUMS = ['problems', 'cells', 'firstTry', 'misses', 'plays', 'perfects', 'playMs', 'bestDopaL',
+  'extras', 'extraSolved', 'extraBest', 'maxCombo', 'reviewSolved', 'days', 'polished', 'capsules', 'capsuleFaster', 'grew'];
+// Saved sub-states that must be objects to be usable.
+const OBJECT_KEYS = ['progress', 'stats', 'quests', 'items', 'bonus', 'nocount', 'equip', 'capsule'];
+
+function normalizeSettings(raw, base) {
+  const s = { ...base };
+  if (!isObj(raw)) return s;
+  s.count = COUNT_OK.includes(Number(raw.count)) ? Number(raw.count) : s.count;
+  s.sound = typeof raw.sound === 'boolean' ? raw.sound : s.sound;
+  s.volume = isNum(raw.volume) && raw.volume >= 0 && raw.volume <= 1 ? raw.volume : s.volume;
+  // null means "follow the system setting"; anything else must be 0..1.
+  s.motion = raw.motion == null ? s.motion : (isNum(raw.motion) && raw.motion >= 0 && raw.motion <= 1 ? raw.motion : s.motion);
+  return s;
+}
+
+function normalizeHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const h of raw) {
+    if (!isObj(h)) continue; // null / strings / arrays in the list
+    if (!isDayKey(h.day)) continue; // calendars, streaks and stats need a real day
+    const rec = { ...h };
+    for (const k of HISTORY_NUMS) if (k in rec && !isNum(rec[k])) delete rec[k];
+    out.push(rec);
+  }
+  return out.slice(-MAX_HISTORY);
+}
+
+function normalizeProgress(p) {
+  const out = { ...p, placed: p.placed === true };
+  if (!isObj(out.skills)) out.skills = {};
+  out.review = Array.isArray(out.review) ? out.review.filter(isObj) : [];
+  return out;
+}
+
+function normalizeStats(s) {
+  const out = { ...s };
+  for (const k of STATS_NUMS) if (k in out && !isNum(out[k])) out[k] = 0;
+  if (!isObj(out.modes)) out.modes = {};
+  if (!isObj(out.grades)) out.grades = {};
+  if (!isObj(out.flags)) out.flags = {};
+  if (out.lastDay != null && typeof out.lastDay !== 'string') out.lastDay = null;
+  return out;
+}
+
+function normalizeInto(base, data) {
+  base.settings = normalizeSettings(data.settings, base.settings);
+  base.history = normalizeHistory(data.history);
+  base.guideSeen = data.guideSeen === true;
+  // Unknown fields are kept as they are: a stable field of a newer build must
+  // not disappear just because this build does not know it.
+  for (const [k, v] of Object.entries(data)) if (!(k in base)) base[k] = v;
+  for (const k of OBJECT_KEYS) if (k in base && !isObj(base[k])) delete base[k];
+  if ('progress' in base) base.progress = normalizeProgress(base.progress);
+  if ('stats' in base) base.stats = normalizeStats(base.stats);
+}
 
 export function load(storage = backend()) {
   if (cache) return cache;
@@ -27,21 +106,33 @@ export function load(storage = backend()) {
   if (raw) {
     try {
       const data = JSON.parse(raw);
-      if (data && data.version === VERSION) {
-        base.settings = { ...base.settings, ...(data.settings || {}) };
-        base.history = Array.isArray(data.history) ? data.history : [];
-        base.guideSeen = data.guideSeen === true;
-        for (const [k, v] of Object.entries(data)) if (!(k in base)) base[k] = v;
-      }
+      // Only the current version is read; a future version is left alone.
+      if (isObj(data) && data.version === VERSION) normalizeInto(base, data);
+      else if (isObj(data) && Number(data.version) > VERSION) foreign = true;
     } catch { /* corrupted: start fresh */ }
   }
   cache = base;
   return cache;
 }
 
+// A failed write is not fatal: play continues, and the UI is told once.
+let onSaveError = null;
+export function setSaveErrorHandler(fn) { onSaveError = typeof fn === 'function' ? fn : null; reported = false; }
+let reported = false;
+
+function reportSaveFailure() {
+  if (reported) return;
+  reported = true;
+  try { if (onSaveError) onSaveError(); } catch { /* a broken handler must not break saving */ }
+}
+
 export function save(storage = backend()) {
   if (!cache || !storage) return false;
-  try { storage.setItem(KEY, JSON.stringify(cache)); return true; } catch { return false; }
+  if (foreign) { reportSaveFailure(); return false; }
+  try { storage.setItem(KEY, JSON.stringify(cache)); reported = false; return true; } catch {
+    reportSaveFailure();
+    return false;
+  }
 }
 
 export function settings() { return load().settings; }
@@ -204,8 +295,12 @@ export const stickerOn = (key) => (load().bonus?.stickers || {})[key] || null;
 export const bonusState = () => load().bonus || { last: null, run: 0, stickers: {}, total: 0 };
 
 // Erase all versions of this app's data, including the in-memory copy.
+// Explicit side keys (the subject choice and the Chinese "already seen" list)
+// belong to this app too; nothing else in the origin is touched.
+export const SIDE_KEYS = ['dopa-subject', 'dopa-chinese-seen'];
 export function reset(storage = backend()) {
   cache = null;
+  foreign = false;
   try {
     for (let i = storage.length - 1; i >= 0; i--) {
       const key = storage.key(i);
@@ -214,4 +309,7 @@ export function reset(storage = backend()) {
       }
     }
   } catch { /* Storage may be unavailable or blocked. */ }
+  for (const key of SIDE_KEYS) {
+    try { if (storage && storage.getItem(key) != null) storage.removeItem(key); } catch { /* blocked */ }
+  }
 }

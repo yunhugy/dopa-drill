@@ -473,12 +473,21 @@ export const SONGS = {
 };
 void DRUMS;
 
+// Instruments that only automate an existing parameter (no nodes of their own).
+// They keep running while muted so routing state (reach filter, delay time) is
+// already correct the moment the player unmutes.
+const AUTOMATION = new Set(['delayTime', 'filter', 'musicGain', 'duck']);
+
 export class AudioEngine {
   constructor({ capture = false } = {}) {
     this.capture = capture;
     this.log = [];
     this.ctx = null;
     this.g = null;
+    // Diagnostics for a degraded engine: audio is an enhancement, never a gate.
+    this.failures = 0;
+    this.lastError = null;
+    this.unavailable = false;
     this.muted = false;
     this.level = 0;
     this.key = 0;
@@ -497,16 +506,42 @@ export class AudioEngine {
   setSong(key) { this.song = SONGS[key] ? key : 'classic'; }
   get prog() { return this.song !== 'classic' ? SONGS[this.song].prog : PROG; }
 
+  // Audio is an enhancement: unlock() never throws and never leaves a half-built
+  // engine behind, so a blocked or throwing Web Audio implementation cannot stop
+  // a game from starting. The context and its graph are built off to the side and
+  // published together only once both exist, so a failure can simply be retried.
   unlock() {
-    if (this.capture) return;
+    if (this.capture) return false;
     if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      this.ctx = new AC({ latencyHint: 'interactive' });
-      this.g = makeGraph(this.ctx);
-      this.g.master.gain.value = this.muted ? 0 : 0.72 * this.volume;
+      const AC = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) || null;
+      if (!AC) { this.unavailable = true; return false; }
+      let ctx = null; let g = null;
+      try {
+        ctx = new AC({ latencyHint: 'interactive' });
+        g = makeGraph(ctx);
+      } catch (e) {
+        this.lastError = e; this.failures += 1;
+        try { if (ctx && ctx.close) ctx.close(); } catch (e2) { /* already dead */ }
+        return false;
+      }
+      this.ctx = ctx; this.g = g;
+      this.unavailable = false;
+      g.master.gain.value = this.muted ? 0 : 0.72 * this.volume;
+      // The sequencer may have been ticking on the wall clock while there was no
+      // context (startMusic is allowed before unlock). Move it onto the audio
+      // clock and drop the stale ledger so the music starts immediately.
+      if (this.playing) {
+        this.nextTime = this.now() + 0.06;
+        this.kicks.length = 0; this.beats.length = 0;
+      }
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    try {
+      if (this.ctx.state === 'suspended') {
+        const p = this.ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch((e) => { this.lastError = e; this.failures += 1; });
+      }
+    } catch (e) { this.lastError = e; this.failures += 1; }
+    return true;
   }
 
   now() { return this.capture ? performance.now() / 1000 : (this.ctx ? this.ctx.currentTime : performance.now() / 1000); }
@@ -514,11 +549,18 @@ export class AudioEngine {
   play(name, when, p = {}) {
     if (this.capture) { this.log.push([name, when, p]); return; }
     if (!this.ctx || !this.g) return;
-    try { SYNTH[name](this.g, Math.max(when, this.ctx.currentTime), p); } catch (e) { console.warn(name, e); }
+    // Muted: keep the score's bookkeeping (the capture log above, the kick/beat
+    // ledger written by scheduleStep) but do not build throw-away nodes for sound
+    // nobody hears. Parameter automation still applies so unmuting is not left
+    // with a stale filter/delay state.
+    if (this.muted && !AUTOMATION.has(name)) return;
+    try { SYNTH[name](this.g, Math.max(when, this.ctx.currentTime), p); } catch (e) { this.lastError = e; console.warn(name, e); }
   }
 
   setMuted(m) {
     this.muted = m;
+    // Only the master gain changes: live voices and their reverb/delay tails keep
+    // ringing into a short ramp instead of being stopped (no click, no cut tail).
     if (this.g) this.g.master.gain.setTargetAtTime(m ? 0 : 0.72 * this.volume, this.ctx.currentTime, 0.03);
   }
 

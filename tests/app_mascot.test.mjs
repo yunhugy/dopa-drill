@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { G, INK, ART, PALETTES, COSTUMES, Dopakichi, dopakichiSVG, dopakichiSprite, startActors, artFile } from '../app/js/dopakichi.js';
+import { G, INK, ART, TILT, PALETTES, COSTUMES, Dopakichi, dopakichiSVG, dopakichiSprite, startActors, artFile } from '../app/js/dopakichi.js';
 
 // ---------------------------------------------------------------- DOM stub
 function fakeDom() {
@@ -102,10 +102,24 @@ test('costumes: eight pieces, each seated with a numeric offset', () => {
   for (const [k, c] of Object.entries(COSTUMES)) {
     assert.equal(typeof c.dy, 'number', k);
     assert.ok(c.head || c.face || c.back, k);
-    assert.ok(dopakichiSVG('apple', k).includes(`translate(0 ${c.dy + 13})`), k);
   }
   // Glasses follow the measured eye anchors, not the old symmetric ones.
   assert.ok(COSTUMES.glasses.face.includes(`cx="${G.eye.lx}"`) && COSTUMES.glasses.face.includes(`cy="${G.eye.ly}"`));
+});
+
+test('costumes: the thumbnail seats every hat exactly where the live rig does', () => {
+  // The thumbnail used to add +13 to the live offset, so the same costume sat 13
+  // units lower in the collection grid than on the hero. Compare the two renderers
+  // directly instead of re-using either constant.
+  for (const [k, c] of Object.entries(COSTUMES)) {
+    const live = withDom(() => {
+      const d = new Dopakichi({ appendChild() {}, ownerSVGElement: null }, { scale: 1 });
+      d.setCostume(k);
+      return d.headWear.getAttribute('transform');
+    });
+    assert.equal(live, `translate(0 ${c.dy})`, `${k}: live rig seats the hat at dy`);
+    assert.ok(dopakichiSVG('apple', k).includes(`<g transform="${live}">${c.head || ''}</g>`), `${k}: thumbnail matches the rig`);
+  }
 });
 
 test('static svg: live face is drawn over the plate, viewBox holds tall hats', () => {
@@ -115,9 +129,98 @@ test('static svg: live face is drawn over the plate, viewBox holds tall hats', (
   const vb = svg.match(/viewBox="(-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+)"/).slice(1).map(Number);
   assert.ok(vb[0] <= ART.box.x && vb[0] + vb[2] >= ART.box.x + ART.box.w);
   assert.ok(vb[1] <= ART.box.y && vb[1] + vb[3] >= -6);
-  for (const k of ['wizard', 'crown']) {
-    const v = dopakichiSVG('apple', k).match(/viewBox="(-?[\d.]+) (-?[\d.]+)/);
-    assert.ok(Number(v[2]) < -180, `${k} has headroom`);
+});
+
+test('lean: the whole picture tilts around the ground pivot, capped at a few degrees', () => withDom(() => {
+  const d = new Dopakichi({ appendChild() {}, ownerSVGElement: null }, { scale: 1 });
+  const lean = () => {
+    const t = d.headTiltG.getAttribute('transform');
+    if (!t) return { deg: 0, px: 0, py: 0 };
+    const m = t.match(/^rotate\((-?[\d.]+) ([\d.]+) ([\d.]+)\)$/);
+    assert.ok(m, `unexpected transform ${t}`);
+    return { deg: Number(m[1]), px: Number(m[2]), py: Number(m[3]) };
+  };
+  d.tilt.value = 0; d.update(0.016, 1000);
+  assert.equal(lean().deg, 0, 'no lean at rest');
+
+  // The raw spring peaks are big (twirl target 14, kicks 200/500/700).
+  for (const raw of [14, 22, -14]) {
+    d.tilt.value = raw; d.update(0.016, 1016);
+    const t = lean();
+    assert.ok(Math.abs(t.deg) <= TILT.max + 1e-9, `raw ${raw} is capped (${t.deg})`);
+    assert.equal(t.px, 0, 'pivot x is the ground origin');
+    assert.equal(t.py, 0, 'pivot y is the ground origin, never the neck');
+    // Geometry, not a mocked number: rotating (x,y) by deg about (0,0).
+    const rad = (t.deg * Math.PI) / 180;
+    const foot = { x: 18 * Math.cos(rad) - 0 * Math.sin(rad), y: 18 * Math.sin(rad) };
+    assert.ok(Math.abs(foot.y) <= 1.3, `a foot at x=18 rises ${foot.y.toFixed(2)} units (was 5.5 at 14 deg)`);
+    assert.ok(Math.abs(Math.hypot(foot.x, foot.y) - 18) < 1e-9, 'the foot keeps its distance from the pivot');
+    const head = { x: 0 * Math.cos(rad) - -67 * Math.sin(rad), y: 0 * Math.sin(rad) + -67 * Math.cos(rad) };
+    assert.ok(Math.abs(head.y + 67) < 2, 'the head barely changes height');
+    assert.ok(Math.abs(head.x) <= 67 * Math.sin((TILT.max * Math.PI) / 180) + 1e-9, 'the head only leans sideways');
+  }
+
+  // Kicks land inside the natural range: ~2.5 deg for a small kick, 4 deg capped.
+  for (const [raw, want] of [[5.6, 2.52], [11, 4], [15.6, 4]]) {
+    d.tilt.value = raw; d.tilt.velocity = 0; d.update(0, 1032);
+    assert.ok(Math.abs(Math.abs(lean().deg) - want) < 0.06, `raw ${raw} -> ${lean().deg} deg (want ~${want})`);
+  }
+  d.tilt.value = 0; d.tilt.velocity = 0; d.update(0, 1048);
+  assert.equal(lean().deg, 0);
+  // The body transform (hop/lean/scale) is untouched by this change.
+  const body = d.bodyG.getAttribute('transform');
+  assert.ok(/translate\(.*\) rotate\(.*\) translate\(.*\) scale\(.*\)/.test(body), body);
+}));
+
+test('static svg: no thumbnail viewBox crops a hat or the painted frame', () => {
+  // Independent scan of the hat markup (circle cy-r, rect y, absolute path y values).
+  const headTop = (c) => {
+    const ys = [];
+    for (const m of (c.head || '').matchAll(/<circle[^>]*?cy="(-?[\d.]+)"[^>]*?r="([\d.]+)"/g)) ys.push(Number(m[1]) - Number(m[2]));
+    for (const m of (c.head || '').matchAll(/<rect[^>]*?y="(-?[\d.]+)"/g)) ys.push(Number(m[1]));
+    for (const m of (c.head || '').matchAll(/\bd="([^"]+)"/g)) {
+      for (const seg of m[1].matchAll(/[A-Z][^A-Z]*/g)) {
+        if (!/^[MLCQ]/.test(seg[0])) continue;
+        const nums = (seg[0].slice(1).match(/-?[\d.]+/g) || []).map(Number);
+        for (let i = 1; i < nums.length; i += 2) ys.push(nums[i]);
+      }
+    }
+    return (ys.length ? Math.min(...ys) : -170) + (c.dy || 0);
+  };
+  // Horizontal scan too: the hachimaki's tails reach x=82, past the old right edge.
+  const headSides = (c) => {
+    const xs = [];
+    for (const m of (c.head || '').matchAll(/<circle[^>]*?cx="(-?[\d.]+)"[^>]*?cy="(-?[\d.]+)"[^>]*?r="([\d.]+)"/g)) {
+      xs.push(Number(m[1]) - Number(m[3]), Number(m[1]) + Number(m[3]));
+    }
+    for (const m of (c.head || '').matchAll(/<rect[^>]*?x="(-?[\d.]+)"[^>]*?y="(-?[\d.]+)"[^>]*?width="([\d.]+)"/g)) {
+      xs.push(Number(m[1]), Number(m[1]) + Number(m[3]));
+    }
+    for (const m of (c.head || '').matchAll(/\bd="([^"]+)"/g)) {
+      for (const seg of m[1].matchAll(/[A-Z][^A-Z]*/g)) {
+        if (!/^[MLCQ]/.test(seg[0])) continue;
+        const nums = (seg[0].slice(1).match(/-?[\d.]+/g) || []).map(Number);
+        for (let i = 0; i < nums.length; i += 2) xs.push(nums[i]);
+      }
+    }
+    return xs.length ? { left: Math.min(...xs), right: Math.max(...xs) } : null;
+  };
+  for (const [k, c] of Object.entries(COSTUMES)) {
+    const vb = dopakichiSVG('apple', k).match(/viewBox="(-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+)"/).slice(1).map(Number);
+    assert.ok(vb[1] <= headTop(c), `${k}: hat top ${headTop(c)} is inside viewBox top ${vb[1]}`);
+    assert.ok(vb[0] <= ART.box.x && vb[0] + vb[2] >= ART.box.x + ART.box.w, `${k}: painted frame fits horizontally`);
+    assert.ok(vb[1] <= ART.box.y && vb[1] + vb[3] >= -6, `${k}: painted frame fits vertically`);
+    const sides = headSides(c);
+    if (sides) {
+      assert.ok(vb[0] <= sides.left, `${k}: hat left ${sides.left} is inside viewBox left ${vb[0]}`);
+      assert.ok(vb[0] + vb[2] >= sides.right, `${k}: hat right ${sides.right} is inside viewBox right ${vb[0] + vb[2]}`);
+    }
+  }
+  // Only the one costume that overflows grows: the other seven keep their framing.
+  const width = (k) => Number(dopakichiSVG('apple', k).match(/viewBox="[^"]*" /) ? dopakichiSVG('apple', k).match(/viewBox="-?[\d.]+ -?[\d.]+ ([\d.]+)/)[1] : 0);
+  assert.equal(width('hachimaki'), 176, 'hachimaki gets the extra 8 units on the right');
+  for (const k of ['cap', 'cape', 'crown', 'glasses', 'ribbon', 'headphones', 'wizard']) {
+    assert.equal(width(k), 168, `${k} keeps the shared width (no global rescale)`);
   }
 });
 
@@ -151,7 +254,11 @@ test('live rig: painted plate plus tracking eyes, no visible sticker limbs', () 
   assert.equal(d.arms[0].out.style.display, 'none');
   assert.equal(d.arms[0].hand.style.display, 'none');
   assert.notEqual(d.arms[0].digit.style.display, 'none');
-  assert.ok(d.headG.getAttribute('transform').startsWith('rotate'));
+  // The painted apple, the face and the hats tilt together, or the face slides
+  // off the skin; headG must not add a second rotation of its own.
+  assert.ok(d.headTiltG.getAttribute('transform').startsWith('rotate'), 'tilt group rotates');
+  assert.equal(d.headG.getAttribute('transform'), '', 'head group is not rotated twice');
+  assert.ok(d.bodyArt && d.headTiltG.children.includes(d.bodyArt) && d.headTiltG.children.includes(d.headG), 'art + face + hats share the tilt group');
   void dom;
 }));
 
