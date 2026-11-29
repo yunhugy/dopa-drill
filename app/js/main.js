@@ -497,7 +497,7 @@ async function setupProblem() {
     S.problem = S.problems[S.qi] || (S.problems[S.qi] = nextProblem(S.qi));
   }
   const p = S.problem;
-  S.step = 0; S.wrongInQ = false; S.shownWrong = null;
+  S.step = 0; S.wrongInQ = false; S.shownWrong = null; S.clearing = null;
   $$('.pip').forEach((pp, i) => pp.classList.toggle('now', !extra && i === S.qi));
   $('#qtitle').textContent = i18n.problemTitle(p.title);
   $('#qno').textContent = extra ? i18n.t('questionExtra', { num: S.extra.solved + 1 }) : i18n.t('questionIndex', { num: S.qi + 1 });
@@ -588,16 +588,35 @@ function press(key, btn = padButtons[key]) {
 }
 
 function carry(from, cell, digit, done) {
+  const run = S.run;
+  const problem = S.problem;
+  const current = () => S.screen === 'play' && S.run === run && S.problem === problem;
   let doneCalled = false;
+  let timer;
   const safeDone = () => {
     if (doneCalled) return;
     doneCalled = true;
+    clearTimeout(timer);
+    // Old animation/timer callbacks must never finish a different question.
+    if (!current()) return;
     done();
   };
-  setTimeout(safeDone, 380);
+  timer = setTimeout(safeDone, 380);
   if (S.reduced) { safeDone(); return; }
-  const to = centerOf(cell);
-  hero.carry(from, to, digit, { E: S.E, onGrab: () => audio.grab(), onPlace: () => { audio.place(); safeDone(); } });
+  try {
+    const to = centerOf(cell);
+    const motion = hero.carry(from, to, digit, {
+      E: S.E,
+      onGrab: () => { if (current()) audio.grab(); },
+      onPlace: () => {
+        if (!current()) return;
+        try { audio.place(); }
+        finally { safeDone(); }
+      },
+    });
+    // The timeout owns logical completion even if the visual rig fails.
+    motion?.catch((err) => console.error('Digit animation failed:', err));
+  } catch (err) { console.error('Digit animation failed:', err); }
 }
 
 function erase() {
@@ -652,28 +671,33 @@ function burstKinds(E) {
 }
 
 function onCorrect(st, cell, last) {
-  const E = S.E;
-  const c = centerOf(cell);
-  popEl(cell, 0.7 + E * 0.5);
-  cell.classList.add('ok');
-  reveal(st.after || [], cell);
-  if (!S.reduced) {
-    fx.burst(c.x, c.y, { count: Math.round(6 + 22 * E), speed: 260 + 260 * E, kinds: burstKinds(E).filter((k) => k !== 'mini' && k !== 'coin'), up: 120, life: 0.55 });
-    if (E > 0.35) fxBack.burst(c.x, c.y, { count: Math.round(30 * E), speed: 700, kinds: burstKinds(E), up: 200 });
-    fx.ring(c.x, c.y, { color: E > 0.5 ? '#ffd23f' : '#ff7ab6', radius: 40 + 60 * E, width: 6 });
-    if (E > 0.5) S.shake = Math.max(S.shake, 2 + 3 * E);
-  }
-  if (!last) {
-    audio.correct(S.combo, E);
-    if (!S.reduced && performance.now() > S.busyUntil) {
-      hero.earL.kick(500); hero.earR.kick(500);
-      hero.setFace('happy', E > 0.4 ? 'grin' : 'cat');
-      setTimeout(() => hero.resetFace(), 380);
-      if (E > 0.3 && chance(0.6)) { S.busyUntil = performance.now() + 450; hero.hop(14 + 30 * E, 300, { audio }); }
+  try {
+    const E = S.E;
+    const c = centerOf(cell);
+    popEl(cell, 0.7 + E * 0.5);
+    cell.classList.add('ok');
+    reveal(st.after || [], cell);
+    if (!S.reduced) {
+      fx.burst(c.x, c.y, { count: Math.round(6 + 22 * E), speed: 260 + 260 * E, kinds: burstKinds(E).filter((k) => k !== 'mini' && k !== 'coin'), up: 120, life: 0.55 });
+      if (E > 0.35) fxBack.burst(c.x, c.y, { count: Math.round(30 * E), speed: 700, kinds: burstKinds(E), up: 200 });
+      fx.ring(c.x, c.y, { color: E > 0.5 ? '#ffd23f' : '#ff7ab6', radius: 40 + 60 * E, width: 6 });
+      if (E > 0.5) S.shake = Math.max(S.shake, 2 + 3 * E);
     }
-    crowd.forEach((m) => { if (chance(0.7)) m.hop(18 + rand(0, 20), 300); });
+    if (!last) {
+      audio.correct(S.combo, E);
+      if (!S.reduced && performance.now() > S.busyUntil) {
+        hero.earL.kick(500); hero.earR.kick(500);
+        hero.setFace('happy', E > 0.4 ? 'grin' : 'cat');
+        setTimeout(() => hero.resetFace(), 380);
+        if (E > 0.3 && chance(0.6)) { S.busyUntil = performance.now() + 450; hero.hop(14 + 30 * E, 300, { audio }); }
+      }
+      crowd.forEach((m) => { if (chance(0.7)) m.hop(18 + rand(0, 20), 300); });
+    }
+  } catch (err) { console.error('Correct-answer effect failed:', err); }
+  finally {
+    // Answer progression is not conditional on particles, sound or SVG support.
+    if (last) clearProblem();
   }
-  if (last) clearProblem();
 }
 
 function onWrong(cell, st) {
@@ -778,9 +802,16 @@ function endReach() {
 }
 
 async function clearProblem() {
+  const problem = S.problem;
+  if (S.screen !== 'play' || !problem || S.step < problem.steps.length || S.clearing === problem) return;
+  S.clearing = problem;
+  const run = S.run;
   const E = S.E;
   const wasReach = S.reach;
-  if (wasReach) endReach();
+  if (wasReach) {
+    try { endReach(); }
+    catch (err) { console.error('Reach effect failed:', err); }
+  }
   const extra = S.mode === 'extra';
   // Chinese questions are not part of the math mistake queue / skill progress.
   if (S.subject === 'chinese') markChineseSeen(S.problem);
@@ -788,28 +819,34 @@ async function clearProblem() {
   let gained = 0;
   if (extra) { gained = extraPoints(S.extra.solved); S.extra.solved += 1; S.extra.score += gained; } else { S.solved += 1; if (!S.wrongInQ) S.firstTry += 1; }
   updateTally();
-  if (!extra) {
-    const pip = $$('.pip')[S.qi];
-    pip.classList.remove('now');
-    pip.classList.add('done');
-    const cols = ['#3b6bff', '#3fdcb0', '#ff5a4f', '#ffd23f'];
-    if (E > 0.85) pip.classList.add('rainbow'); else pip.style.setProperty('--c', cols[Math.min(3, Math.floor(E * 4.5))]);
-    popEl(pip, 1.2);
-  }
-  const ansTxt = S.problem.kind === 'chinese'
-    ? (S.problem.explanation || `正确答案：${S.problem.answer}`)
-    : i18n.answerTextI18n(S.problem.answerText);
-  $('#step-label').innerHTML = `<b>${ansTxt}</b>`;
-  if (gained) pointsPop(gained);
-  if (wasReach) audio.reachHit(E); else audio.clear(E);
-  hanamaru(E);
+  let capsuleShown = false;
   const lastBasic = !extra && S.qi === S.N - 1;
-  celebrate(E, wasReach, lastBasic);
-  const capsuleShown = S.problem.capsule ? capsuleDone(S.problem.capsule) : false;
-  if (lastBasic) { if (capsuleShown) await wait(1600); await finale(); return; }
-  const run = S.run;
+  try {
+    if (!extra) {
+      const pip = $$('.pip')[S.qi];
+      pip.classList.remove('now');
+      pip.classList.add('done');
+      const cols = ['#3b6bff', '#3fdcb0', '#ff5a4f', '#ffd23f'];
+      if (E > 0.85) pip.classList.add('rainbow'); else pip.style.setProperty('--c', cols[Math.min(3, Math.floor(E * 4.5))]);
+      popEl(pip, 1.2);
+    }
+    const ansTxt = problem.kind === 'chinese'
+      ? (problem.explanation || `正确答案：${problem.answer}`)
+      : i18n.answerTextI18n(problem.answerText);
+    $('#step-label').innerHTML = `<b>${ansTxt}</b>`;
+    if (gained) pointsPop(gained);
+    if (wasReach) audio.reachHit(E); else audio.clear(E);
+    hanamaru(E);
+    celebrate(E, wasReach, lastBasic);
+    capsuleShown = problem.capsule ? capsuleDone(problem.capsule) : false;
+  } catch (err) { console.error('Question celebration failed:', err); }
+  if (lastBasic) {
+    if (capsuleShown) await wait(1600);
+    if (S.screen === 'play' && run === S.run && S.problem === problem) await finale();
+    return;
+  }
   await wait((extra ? 520 : lerp(600, 1150, clamp(E))) + (wasReach ? 250 : 0) + (capsuleShown ? 1900 : 0));
-  if (S.screen !== 'play' || run !== S.run || (extra && S.extra.over)) return;
+  if (S.screen !== 'play' || run !== S.run || S.problem !== problem || (extra && S.extra.over)) return;
   if (!extra) S.qi += 1;
   await setupProblem();
 }
